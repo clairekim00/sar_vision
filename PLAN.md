@@ -100,6 +100,22 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
 - 실사화: Poly Haven PBR 텍스처·HDRI(`tools/fetch_unity_assets.py`), 후처리, 로봇 재디자인, 탐조등·투광등
 - **남은 핵심 문제: 누워 있는·깔린 사람 탐지 (기본 YOLO 1/19)** → U5(합성 데이터) + U6(파인튜닝) 필요
 
+### 다음에 할 일 (2026-11-25 중단 지점)
+
+U5 + U6 (누운·깔린 사람 탐지 개선)을 시작하기로 함. 아직 코드 변경 없음.
+
+1. Unity `Editor/SarDatasetGenerator.cs` (메뉴 SAR > Generate Training Data)
+   - `SarCityBuilder`의 `const int Seed`를 바꿀 수 있게 해서 시드 7개로 도시 생성 (6개 학습, 1개 검증)
+   - 시드마다 로봇 눈높이(1.2~1.6 m, 가끔 2~4 m) 카메라로 300~350장, 1280x720, FOV 70
+   - 조명 무작위: 해 각도·밝기, 안개, 카메라 탐조등 켜짐/꺼짐. 사람 없는 장면 약 15%
+   - 라벨: 사람 부위 메시 점을 레이캐스트로 가림 검사 → 보이는 점만으로 박스 (보이는 비율 10%↑, 높이 10 px↑)
+   - 그 전에: 깔린 사람 위 판(`VictimDebris/Slab`)과 건물 위층 벽(`Lintel` 등)에 충돌체 추가 (가림 판정용)
+   - 출력: `SARBridge/dataset/{images,labels}/{train,val}`
+2. Python `src/train.py`: 데이터를 `data/sim/`으로 가져와 `sim.yaml` 생성 → yolo11n 파인튜닝
+   (imgsz 960, epochs 30 정도, batch 자동) → `models/sar_person.pt`
+3. 비교: 기존 yolo11n vs 파인튜닝 모델 (검증 시드의 조난자 시점 이미지: 서 있음/누움/실내 탐지율)
+4. 선택: Mixamo 실사 사람 모델 (사용자가 받아야 함)
+
 ## 메모
 
 - 단계마다 단독으로 실행해서 확인할 수 있게 만든다 (`python -m src.detector` 등).
