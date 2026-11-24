@@ -1,0 +1,134 @@
+"""프로젝트 전역 설정과 로깅 설정.
+
+기본값은 Settings 데이터클래스에 있고, 환경 변수(SAR_*)로 덮어쓸 수 있다.
+    예) SAR_CONF=0.5 SAR_SOURCE=data/videos/test.mp4 python main.py
+
+단독 실행: python -m src.config
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from dataclasses import asdict, dataclass, field, fields
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
+
+# ── 경로 ──────────────────────────────────────────────
+ROOT_DIR = Path(__file__).resolve().parent.parent
+SRC_DIR = ROOT_DIR / "src"
+MODELS_DIR = ROOT_DIR / "models"
+DATA_DIR = ROOT_DIR / "data"
+IMAGES_DIR = DATA_DIR / "images"
+LABELS_DIR = DATA_DIR / "labels"
+VIDEOS_DIR = DATA_DIR / "videos"
+CAPTURES_DIR = ROOT_DIR / "captures"
+LOGS_DIR = ROOT_DIR / "logs"
+
+_RUNTIME_DIRS = (MODELS_DIR, IMAGES_DIR, LABELS_DIR, VIDEOS_DIR, CAPTURES_DIR, LOGS_DIR)
+
+# COCO 클래스 0 = person
+PERSON_CLASS_ID = 0
+
+
+@dataclass
+class Settings:
+    # 모델
+    model: str = "yolo11n.pt"          # models/ 안의 파일명 또는 경로. 없으면 ultralytics가 자동 다운로드
+    device: str = "auto"                # "auto" | "cpu" | "cuda" | "cuda:0" ...
+    imgsz: int = 640
+    conf: float = 0.40                  # 신뢰도 임계값
+    iou: float = 0.50                   # NMS IoU 임계값
+    classes: list[int] = field(default_factory=lambda: [PERSON_CLASS_ID])
+
+    # 입력
+    source: str = "unity"               # "unity"/"unity:포트", 영상 파일 경로, 웹캠 번호, rtsp:// URL
+
+    # 이벤트 저장
+    capture_cooldown_sec: float = 3.0   # 같은 장면을 연속으로 저장하지 않도록 하는 최소 간격
+    save_captures: bool = True
+
+    # 로깅
+    log_level: str = "INFO"
+
+    @property
+    def model_path(self) -> Path:
+        """절대경로·존재하는 경로는 그대로, 그 외에는 models/ 아래 경로.
+        models/에 파일이 없으면 ultralytics가 그 위치로 자동 다운로드한다."""
+        p = Path(self.model)
+        if p.is_absolute() or p.exists():
+            return p
+        return MODELS_DIR / p
+
+    @classmethod
+    def from_env(cls, prefix: str = "SAR_") -> "Settings":
+        """SAR_<필드명 대문자> 환경 변수로 기본값을 덮어쓴다."""
+        s = cls()
+        for f in fields(cls):
+            raw = os.environ.get(f"{prefix}{f.name.upper()}")
+            if raw is None:
+                continue
+            setattr(s, f.name, _parse(raw, getattr(s, f.name)))
+        return s
+
+
+def _parse(raw: str, current):
+    """현재 값의 타입에 맞춰 문자열을 변환한다."""
+    if isinstance(current, bool):
+        return raw.strip().lower() in ("1", "true", "yes", "on")
+    if isinstance(current, int):
+        return int(raw)
+    if isinstance(current, float):
+        return float(raw)
+    if isinstance(current, list):
+        return [int(x) for x in raw.split(",") if x.strip()]
+    return raw
+
+
+def resolve_device(device: str = "auto") -> str:
+    """'auto'면 CUDA 사용 가능 여부를 보고 'cuda:0' 또는 'cpu'를 고른다."""
+    if device != "auto":
+        return device
+    import torch  # 무거운 import라 필요할 때만
+
+    return "cuda:0" if torch.cuda.is_available() else "cpu"
+
+
+def ensure_dirs() -> None:
+    for d in _RUNTIME_DIRS:
+        d.mkdir(parents=True, exist_ok=True)
+
+
+def setup_logging(level: str = "INFO", log_file: str = "sar_vision.log") -> logging.Logger:
+    """콘솔 + logs/ 파일(5MB x 3개 순환)로 로그를 남긴다. 여러 번 호출해도 핸들러가 중복되지 않는다."""
+    ensure_dirs()
+    logger = logging.getLogger("sar_vision")
+    logger.setLevel(level.upper())
+
+    if not logger.handlers:
+        fmt = logging.Formatter("%(asctime)s [%(levelname)s] %(name)s: %(message)s", "%Y-%m-%d %H:%M:%S")
+
+        console = logging.StreamHandler()
+        console.setFormatter(fmt)
+        logger.addHandler(console)
+
+        file = RotatingFileHandler(LOGS_DIR / log_file, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+        file.setFormatter(fmt)
+        logger.addHandler(file)
+
+    return logger
+
+
+def get_logger(name: str) -> logging.Logger:
+    """모듈별 로거. 예) log = get_logger(__name__)"""
+    return logging.getLogger(f"sar_vision.{name.split('.')[-1]}")
+
+
+if __name__ == "__main__":
+    settings = Settings.from_env()
+    log = setup_logging(settings.log_level)
+    log.info("ROOT_DIR = %s", ROOT_DIR)
+    for k, v in asdict(settings).items():
+        log.info("%-22s = %r", k, v)
+    log.info("%-22s = %r", "model_path", settings.model_path)
+    log.info("%-22s = %s", "resolved device", resolve_device(settings.device))

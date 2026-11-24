@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+
+# 대용량·실행 결과 (폴더 구조는 .gitkeep으로 유지)
+models/*
+!models/.gitkeep
+data/images/*
+data/labels/*
+data/videos/*
+!data/*/.gitkeep
+captures/*
+!captures/.gitkeep
+logs/*
+!logs/.gitkeep
+
+# 학습 결과 (ultralytics)
+runs/
+
+# 에디터
+.vscode/
+.idea/

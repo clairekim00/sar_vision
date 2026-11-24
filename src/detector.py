@@ -1,0 +1,142 @@
+"""YOLO 래퍼: BGR 프레임을 넣으면 Detection 리스트를 돌려준다.
+
+단독 실행:
+    python -m src.detector                      # ultralytics 샘플 이미지(bus.jpg)로 테스트
+    python -m src.detector path/to/image.jpg    # 지정 이미지로 테스트
+결과 이미지는 captures/detector_test.jpg 에 저장된다.
+"""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass
+
+import cv2
+import numpy as np
+
+from src.config import Settings, get_logger, resolve_device
+
+log = get_logger(__name__)
+
+
+@dataclass(frozen=True)
+class Detection:
+    x1: int
+    y1: int
+    x2: int
+    y2: int
+    conf: float
+    class_id: int
+    class_name: str
+
+    @property
+    def bbox(self) -> tuple[int, int, int, int]:
+        return self.x1, self.y1, self.x2, self.y2
+
+    @property
+    def center(self) -> tuple[int, int]:
+        return (self.x1 + self.x2) // 2, (self.y1 + self.y2) // 2
+
+    @property
+    def area(self) -> int:
+        return max(0, self.x2 - self.x1) * max(0, self.y2 - self.y1)
+
+
+class Detector:
+    def __init__(self, settings: Settings | None = None):
+        from ultralytics import YOLO  # 무거운 import라 생성 시점에
+
+        self.settings = settings or Settings.from_env()
+        self.device = resolve_device(self.settings.device)
+
+        model_path = self.settings.model_path
+        log.info("모델 로드: %s (device=%s)", model_path, self.device)
+        self.model = YOLO(str(model_path))
+        self.names: dict[int, str] = self.model.names
+
+        self.last_inference_ms: float = 0.0
+        self._warmup()
+
+    def _warmup(self) -> None:
+        """첫 추론의 CUDA 초기화 지연을 미리 처리한다."""
+        dummy = np.zeros((self.settings.imgsz, self.settings.imgsz, 3), dtype=np.uint8)
+        self.detect(dummy)
+        log.info("워밍업 완료 (%.1f ms)", self.last_inference_ms)
+
+    def detect(self, frame: np.ndarray) -> list[Detection]:
+        """BGR 프레임(H, W, 3)에서 객체를 탐지한다."""
+        s = self.settings
+        t0 = time.perf_counter()
+        result = self.model.predict(
+            frame,
+            imgsz=s.imgsz,
+            conf=s.conf,
+            iou=s.iou,
+            classes=s.classes or None,
+            device=self.device,
+            verbose=False,
+        )[0]
+        self.last_inference_ms = (time.perf_counter() - t0) * 1000
+
+        boxes = result.boxes
+        if boxes is None or len(boxes) == 0:
+            return []
+
+        xyxy = boxes.xyxy.cpu().numpy().astype(int)
+        confs = boxes.conf.cpu().numpy()
+        cls_ids = boxes.cls.cpu().numpy().astype(int)
+        return [
+            Detection(int(x1), int(y1), int(x2), int(y2), float(c), int(k), self.names.get(int(k), str(k)))
+            for (x1, y1, x2, y2), c, k in zip(xyxy, confs, cls_ids)
+        ]
+
+
+def draw_detections(frame: np.ndarray, detections: list[Detection], color=(0, 0, 255)) -> np.ndarray:
+    """탐지 박스와 라벨을 그린 사본을 돌려준다 (원본은 건드리지 않음)."""
+    out = frame.copy()
+    for d in detections:
+        cv2.rectangle(out, (d.x1, d.y1), (d.x2, d.y2), color, 2)
+        label = f"{d.class_name} {d.conf:.2f}"
+        (tw, th), base = cv2.getTextSize(label, cv2.FONT_HERSHEY_SIMPLEX, 0.5, 1)
+        ty = max(d.y1, th + base + 2)
+        cv2.rectangle(out, (d.x1, ty - th - base - 2), (d.x1 + tw + 4, ty), color, -1)
+        cv2.putText(out, label, (d.x1 + 2, ty - base - 1), cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 255, 255), 1, cv2.LINE_AA)
+    return out
+
+
+if __name__ == "__main__":
+    import sys
+    from pathlib import Path
+
+    from src.config import CAPTURES_DIR, setup_logging
+
+    settings = Settings.from_env()
+    setup_logging(settings.log_level)
+
+    if len(sys.argv) > 1:
+        img_path = Path(sys.argv[1])
+    else:
+        import ultralytics
+
+        img_path = Path(ultralytics.__file__).parent / "assets" / "bus.jpg"
+
+    frame = cv2.imread(str(img_path))
+    if frame is None:
+        sys.exit(f"이미지를 읽을 수 없습니다: {img_path}")
+
+    det = Detector(settings)
+
+    # 속도 측정 (10회 평균)
+    times = []
+    for _ in range(10):
+        dets = det.detect(frame)
+        times.append(det.last_inference_ms)
+
+    log.info("입력: %s (%dx%d)", img_path, frame.shape[1], frame.shape[0])
+    log.info("탐지 %d개, 평균 추론 %.1f ms", len(dets), sum(times) / len(times))
+    for d in dets:
+        log.info("  %-8s conf=%.2f bbox=%s", d.class_name, d.conf, d.bbox)
+
+    out_path = CAPTURES_DIR / "detector_test.jpg"
+    cv2.imwrite(str(out_path), draw_detections(frame, dets))
+    log.info("결과 저장: %s", out_path)
