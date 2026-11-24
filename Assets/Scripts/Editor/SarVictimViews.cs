@@ -108,7 +108,7 @@ public static class SarVictimViews
 
     static float GroundAt(Vector3 p)
     {
-        if (Physics.Raycast(p + Vector3.up * 30f, Vector3.down, out var hit, 60f)) return hit.point.y;
+        if (Physics.Raycast(p + Vector3.up * 30f, Vector3.down, out var hit, 60f, ~(1 << SurvivorTracker.VictimLayer))) return hit.point.y;
         return 0f;
     }
 }

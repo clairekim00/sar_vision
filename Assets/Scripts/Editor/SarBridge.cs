@@ -6,6 +6,7 @@
 //   play / stop        Play 모드 시작 / 종료
 //   open <씬 경로>      예) open Assets/Scenes/SARWorld.unity
 //   save               열린 씬 저장
+//   screenshot <파일>   Play 중 Game 뷰 캡처 → SARBridge/<파일>
 // 결과:  SARBridge/bridge.log   (명령 실행 기록)
 //        SARBridge/console.log  (Unity 콘솔 로그, 컴파일 에러 포함)
 //        SARBridge/state.txt    (현재 상태: compiling / playing / idle)
@@ -89,6 +90,11 @@ public static class SarBridge
             case "open":
                 EditorSceneManager.OpenScene(arg);
                 Log("ok", $"open {arg}");
+                break;
+            case "screenshot":   // Play 중 Game 뷰(HUD 포함)를 저장. 인자: 파일 이름
+                string shot = Path.Combine(Dir, string.IsNullOrEmpty(arg) ? "screenshot.png" : arg);
+                ScreenCapture.CaptureScreenshot(shot);
+                Log("ok", $"screenshot {shot}");
                 break;
             case "save":
                 EditorSceneManager.SaveOpenScenes();

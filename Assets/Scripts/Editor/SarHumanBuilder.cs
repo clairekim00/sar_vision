@@ -149,6 +149,13 @@ public static class SarHumanBuilder
         }
 
         body.localScale = Vector3.one * Rand(0.92f, 1.08f);
+
+        // 깊이 센서 시뮬레이션용 충돌체 (Victim 레이어: 주행·지면 계산에서는 무시)
+        foreach (var r in root.GetComponentsInChildren<Renderer>())
+        {
+            r.gameObject.AddComponent<BoxCollider>();
+            r.gameObject.layer = SurvivorTracker.VictimLayer;
+        }
         return root;
     }
 }

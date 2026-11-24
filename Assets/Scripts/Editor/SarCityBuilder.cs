@@ -10,6 +10,7 @@ using UnityEditor;
 using UnityEditor.SceneManagement;
 using UnityEngine;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
 using static SarBuildUtil;
 
 public static class SarCityBuilder
@@ -23,15 +24,19 @@ public static class SarCityBuilder
     const float FloorH = 3.2f;
 
     // 재질
-    static Material _concrete, _concreteDark, _concreteLight, _burnt, _brick, _dust, _asphalt, _rebar, _rust, _carBurnt;
+    static Material _concrete, _concreteDark, _concreteLight, _burnt, _brick, _dust, _asphalt, _rebar, _rust, _carBurnt, _slab, _debris;
 
     struct Lot
     {
         public Vector3 center;
         public Vector3 streetDir;   // 길 쪽을 향하는 방향
         public bool collapsed;
-        public float size;          // 건물 폭 (정사각형 근사)
+        public float size;          // 건물 폭 (x) / 잔해 더미 지름 기준
+        public float depth;         // 건물 깊이 (z)
+        public Vector3 doorDir;     // 출입구 방향 (서 있는 건물만)
     }
+
+    static List<Lot> _lots = new List<Lot>();
 
     [MenuItem("SAR/Build Disaster City")]
     public static void Build()
@@ -55,7 +60,10 @@ public static class SarCityBuilder
             BuildGround();
 
             Progress("건물", 0.2f);
-            var lots = BuildBlocks();
+            var lots = _lots = BuildBlocks();
+
+            Progress("주변 폐허 (배경)", 0.55f);
+            BuildOuterRuins();
 
             Progress("거리 잔해·차량", 0.6f);
             BuildStreetDebris();
@@ -69,7 +77,10 @@ public static class SarCityBuilder
             BuildVictims(lots);
 
             Progress("로봇", 0.9f);
-            SarRobotBuilder.Build(new Vector3(-Pitch * 1.5f, 0, -Pitch * 1.5f), StreetLoop());
+            var robot = SarRobotBuilder.Build(new Vector3(-Pitch * 1.5f, 0, -Pitch * 1.5f), StreetLoop());
+
+            Progress("구조 기지", 0.95f);
+            BuildRescueSystem(robot);
         }
         finally
         {
@@ -86,16 +97,20 @@ public static class SarCityBuilder
 
     static void CreateMaterials()
     {
-        _concrete = Mat("Concrete", new Color(0.58f, 0.56f, 0.53f));
-        _concreteDark = Mat("ConcreteDark", new Color(0.40f, 0.39f, 0.37f));
-        _concreteLight = Mat("ConcreteLight", new Color(0.70f, 0.68f, 0.64f));
-        _burnt = Mat("Burnt", new Color(0.12f, 0.11f, 0.10f));
-        _brick = Mat("Brick", new Color(0.50f, 0.30f, 0.22f));
-        _dust = Mat("Dust", new Color(0.52f, 0.49f, 0.44f));
-        _asphalt = Mat("Asphalt", new Color(0.17f, 0.17f, 0.17f), 0.05f);
+        // 실사 텍스처(Assets/SARAssets)가 있으면 PBR, 없으면 단색 (tools/fetch_unity_assets.py 로 받음)
+        bool pbr = HasPbr("Concrete");
+        _concrete = Pbr("Concrete", "Concrete", pbr ? new Color(0.92f, 0.9f, 0.86f) : new Color(0.58f, 0.56f, 0.53f), 3f);
+        _concreteDark = Pbr("ConcreteDark", "ConcreteDark", pbr ? new Color(0.68f, 0.66f, 0.63f) : new Color(0.40f, 0.39f, 0.37f), 3f);
+        _concreteLight = Pbr("ConcreteLight", "ConcreteLight", pbr ? Color.white : new Color(0.70f, 0.68f, 0.64f), 3f);
+        _burnt = Pbr("Burnt", "ConcreteDark", pbr ? new Color(0.2f, 0.18f, 0.17f) : new Color(0.12f, 0.11f, 0.10f), 3f);
+        _brick = Pbr("Brick", "Brick", pbr ? new Color(0.9f, 0.85f, 0.82f) : new Color(0.50f, 0.30f, 0.22f), 2f);
+        _dust = Pbr("Dust", "Ground", pbr ? new Color(0.9f, 0.85f, 0.78f) : new Color(0.52f, 0.49f, 0.44f), 4f);
+        _asphalt = Pbr("Asphalt", "Asphalt", pbr ? new Color(0.95f, 0.92f, 0.88f) : new Color(0.30f, 0.29f, 0.27f), 4f);
+        _slab = Pbr("Slab", "Slab", pbr ? new Color(0.85f, 0.83f, 0.8f) : new Color(0.40f, 0.39f, 0.37f), 3f);
+        _debris = Pbr("DebrisMound", "Debris", pbr ? Color.white : new Color(0.52f, 0.49f, 0.44f), 2.5f);
         _rebar = Mat("Rebar", new Color(0.28f, 0.18f, 0.12f), 0.3f, 0.6f);
-        _rust = Mat("Rust", new Color(0.36f, 0.20f, 0.11f), 0.2f, 0.3f);
-        _carBurnt = Mat("CarBurnt", new Color(0.10f, 0.09f, 0.09f), 0.25f, 0.4f);
+        _rust = Pbr("Rust", "Rust", pbr ? new Color(0.8f, 0.7f, 0.65f) : new Color(0.36f, 0.20f, 0.11f), 2f, 0.6f);
+        _carBurnt = Pbr("CarBurnt", "Rust", pbr ? new Color(0.28f, 0.25f, 0.23f) : new Color(0.10f, 0.09f, 0.09f), 2f, 0.5f);
     }
 
     static Material RandomWallMat()
@@ -111,12 +126,28 @@ public static class SarCityBuilder
     // ───────────────────────── 환경 ─────────────────────────
     static void SetupEnvironment()
     {
-        var sky = new Material(Shader.Find("Skybox/Procedural"));
-        sky.SetFloat("_SunSize", 0.03f);
-        sky.SetFloat("_AtmosphereThickness", 2.4f);
-        sky.SetColor("_SkyTint", new Color(0.42f, 0.40f, 0.38f));
-        sky.SetColor("_GroundColor", new Color(0.30f, 0.28f, 0.26f));
-        sky.SetFloat("_Exposure", 0.85f);
+        Material sky;
+        var hdr = AssetDatabase.LoadAssetAtPath<Texture>(AssetDir + "/Sky/sky.hdr");
+        if (hdr != null)
+        {
+            // 실사 HDRI 하늘 (흐린 해질녘)
+            sky = new Material(Shader.Find("Skybox/Panoramic"));
+            sky.SetTexture("_MainTex", hdr);
+            sky.SetFloat("_Mapping", 1f);       // 위도·경도 (equirectangular)
+            sky.SetFloat("_ImageType", 0f);     // 360°
+            sky.SetFloat("_Exposure", 0.8f);
+            sky.SetColor("_Tint", new Color(0.62f, 0.58f, 0.55f));
+            sky.SetFloat("_Rotation", 200f);
+        }
+        else
+        {
+            sky = new Material(Shader.Find("Skybox/Procedural"));
+            sky.SetFloat("_SunSize", 0.03f);
+            sky.SetFloat("_AtmosphereThickness", 2.4f);
+            sky.SetColor("_SkyTint", new Color(0.42f, 0.40f, 0.38f));
+            sky.SetColor("_GroundColor", new Color(0.30f, 0.28f, 0.26f));
+            sky.SetFloat("_Exposure", 0.85f);
+        }
         AssetDatabase.CreateAsset(sky, GenDir + "/Materials/CitySky.mat");
         RenderSettings.skybox = sky;
 
@@ -134,9 +165,45 @@ public static class SarCityBuilder
         RenderSettings.ambientEquatorColor = new Color(0.46f, 0.44f, 0.41f);
         RenderSettings.ambientGroundColor = new Color(0.18f, 0.17f, 0.16f);
 
+        // 후처리: 영화식 톤매핑, 색 보정(채도↓·대비↑·따뜻하게), 빛 번짐, 비네팅, 필름 그레인
+        string fxPath = GenDir + "/CityPostFX.asset";
+        AssetDatabase.DeleteAsset(fxPath);
+        var profile = ScriptableObject.CreateInstance<VolumeProfile>();
+        AssetDatabase.CreateAsset(profile, fxPath);
+        T Fx<T>() where T : VolumeComponent { var c = profile.Add<T>(true); AssetDatabase.AddObjectToAsset(c, profile); return c; }
+        Fx<Tonemapping>().mode.Override(TonemappingMode.ACES);
+        var ca = Fx<ColorAdjustments>();
+        ca.postExposure.Override(0.35f);
+        ca.contrast.Override(14f);
+        ca.saturation.Override(-22f);
+        ca.colorFilter.Override(new Color(1f, 0.95f, 0.88f));
+        var bloom = Fx<Bloom>();
+        bloom.threshold.Override(1.1f);
+        bloom.intensity.Override(0.35f);
+        bloom.scatter.Override(0.65f);
+        var vig = Fx<Vignette>();
+        vig.intensity.Override(0.3f);
+        vig.smoothness.Override(0.45f);
+        var grain = Fx<FilmGrain>();
+        grain.type.Override(FilmGrainLookup.Medium1);
+        grain.intensity.Override(0.25f);
+        Fx<WhiteBalance>().temperature.Override(8f);
+        EditorUtility.SetDirty(profile);
+        var volGo = new GameObject("PostFX");
+        var vol = volGo.AddComponent<Volume>();
+        vol.isGlobal = true;
+        vol.sharedProfile = profile;
+
+        // 그림자 거리 50 → 120 m (먼 건물에도 그림자)
+        if (GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
+        {
+            urp.shadowDistance = 120f;
+            EditorUtility.SetDirty(urp);
+        }
+
         RenderSettings.fog = true;
         RenderSettings.fogMode = FogMode.Exponential;
-        RenderSettings.fogDensity = 0.011f;
+        RenderSettings.fogDensity = 0.009f;
         RenderSettings.fogColor = new Color(0.50f, 0.47f, 0.44f);
     }
 
@@ -185,7 +252,7 @@ public static class SarCityBuilder
 
                 bool collapsed = Chance(0.35f);
                 float size = Rand(13f, 18f);
-                var lot = new Lot { center = center, streetDir = streetDir, collapsed = collapsed, size = size };
+                var lot = new Lot { center = center, streetDir = streetDir, collapsed = collapsed, size = size, depth = size };
 
                 if (collapsed)
                 {
@@ -193,12 +260,15 @@ public static class SarCityBuilder
                     // 무너진 자리에 남은 일부 벽체
                     if (Chance(0.6f))
                         BuildShell(root, center + new Vector3(Rand(-3, 3), 0, Rand(-3, 3)),
-                                   size * 0.6f, size * 0.4f, Rng.Next(1, 3), 0.8f);
+                                   size * 0.6f, size * 0.4f, Rng.Next(1, 3), 0.8f, Vector3.zero);
                 }
                 else
                 {
                     int floors = Rng.Next(3, 7);
-                    BuildShell(root, center, size, size * Rand(0.75f, 1f), floors, Rand(0.3f, 0.75f));
+                    lot.depth = size * Rand(0.75f, 1f);
+                    // 출입구: 잔해가 쏟아진 쪽이 아닌, 다른 도로를 향한 면
+                    lot.doorDir = streetDir.x != 0 ? new Vector3(0, 0, sz) : new Vector3(sx, 0, 0);
+                    BuildShell(root, center, size, lot.depth, floors, Rand(0.3f, 0.75f), lot.doorDir);
                     // 건물 옆에 쏟아진 잔해
                     var side = center + streetDir * (size / 2 + Rand(0.5f, 2.5f)) +
                                Vector3.Cross(streetDir, Vector3.up) * Rand(-size / 3, size / 3);
@@ -211,8 +281,28 @@ public static class SarCityBuilder
         return lots;
     }
 
+    // 도시 바깥을 둘러싼 폐허 (배경: 빈 들판이 보이지 않게). 탐색 범위 밖이라 조난자 없음
+    static void BuildOuterRuins()
+    {
+        var root = new GameObject("OuterRuins").transform;
+        float inner = Pitch * 1.5f + Street / 2f + 14f;
+        for (float a = 0; a < 360f; a += Rand(9f, 14f))
+        {
+            float r = inner + Rand(4f, 30f);
+            var c = new Vector3(Mathf.Cos(a * Mathf.Deg2Rad) * r, 0, Mathf.Sin(a * Mathf.Deg2Rad) * r);
+            // 도로 끝(진입로) 앞은 비워 둔다
+            bool road = false;
+            foreach (float l in new[] { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch })
+                if (Mathf.Abs(c.x - l) < 12f || Mathf.Abs(c.z - l) < 12f) road = true;
+            if (road) continue;
+            if (Chance(0.3f)) BuildRubblePile(root, c, Rand(5f, 9f), Rand(2f, 5f), Rng.Next(30, 60));
+            else BuildShell(root, c, Rand(10f, 18f), Rand(8f, 16f), Rng.Next(2, 8), Rand(0.4f, 0.85f), Vector3.zero);
+        }
+        MakeStatic(root.gameObject);
+    }
+
     // 부서진 건물 골조: 층마다 기둥·창문 아래/위 벽을 쌓고, 손상도에 따라 빼먹는다
-    static void BuildShell(Transform parent, Vector3 center, float w, float d, int floors, float damage)
+    static void BuildShell(Transform parent, Vector3 center, float w, float d, int floors, float damage, Vector3 doorDir)
     {
         var b = new GameObject("Building").transform;
         b.SetParent(parent);
@@ -231,9 +321,13 @@ public static class SarCityBuilder
         };
 
         // 위쪽이 들쭉날쭉하게 무너진 실루엣: 면·칸마다 남은 층 수
+        int doorSide = doorDir.z > 0.5f ? 0 : doorDir.z < -0.5f ? 1 : doorDir.x > 0.5f ? 2 : doorDir.x < -0.5f ? 3 : -1;
+        int sideIdx = -1;
         foreach (var (origin, along, len) in sides)
         {
+            sideIdx++;
             int bays = Mathf.Max(2, Mathf.RoundToInt(len / 4f));
+            int doorBay = sideIdx == doorSide ? bays / 2 : -1;
             float bayW = len / bays;
             bool wallSide = along == Vector3.right;
             int prevTop = floors;
@@ -253,10 +347,11 @@ public static class SarCityBuilder
                     Vector3 pierPos = origin + along * (s - bayW / 2 + 0.25f) + Vector3.up * (y0 + FloorH / 2);
                     Box(b, pierPos, Size(wallSide, 0.5f, FloorH, t), m, "Pier", col);
 
-                    if (Chance(damage * 0.3f)) continue;  // 벽이 통째로 날아간 칸
+                    bool door = f == 0 && k == doorBay;             // 출입구: 아래 벽 없음 (로봇이 들어갈 수 있음)
+                    if (!door && f > 0 && Chance(damage * 0.3f)) continue;  // 벽이 통째로 날아간 칸 (1층은 출입구로만 들어감)
                     float bw = bayW - 0.5f;
                     Vector3 c = origin + along * (s + 0.25f);
-                    Box(b, c + Vector3.up * (y0 + 0.5f), Size(wallSide, bw, 1.0f, t), m, "Spandrel", col);
+                    if (!door) Box(b, c + Vector3.up * (y0 + 0.5f), Size(wallSide, bw, 1.0f, t), m, "Spandrel", col);
                     if (f < top - 1 || Chance(0.5f))
                         Box(b, c + Vector3.up * (y0 + FloorH - 0.3f), Size(wallSide, bw, 0.6f, t), m, "Lintel");
                 }
@@ -282,12 +377,12 @@ public static class SarCityBuilder
                 // 한쪽이 내려앉은 슬래브
                 float drop = Rand(1.2f, FloorH);
                 var slab = Box(b, new Vector3(Rand(-w / 4, w / 4), y - drop / 2, Rand(-d / 4, d / 4)),
-                               new Vector3(w * 0.6f, 0.3f, d * 0.6f), _concreteDark, "BrokenSlab");
+                               new Vector3(w * 0.6f, 0.3f, d * 0.6f), _slab, "BrokenSlab");
                 slab.transform.localRotation = Quaternion.Euler(Rand(-25, 25), Rand(0, 90), Rand(-25, 25));
             }
             else
             {
-                Box(b, new Vector3(0, y, 0), new Vector3(w - 0.2f, 0.3f, d - 0.2f), _concreteDark, "Slab");
+                Box(b, new Vector3(0, y, 0), new Vector3(w - 0.2f, 0.3f, d - 0.2f), _slab, "Slab");
             }
         }
 
@@ -309,7 +404,8 @@ public static class SarCityBuilder
         p.SetParent(parent);
         p.position = center;
 
-        var mound = Part(PrimitiveType.Sphere, p, Vector3.zero, new Vector3(radius * 2, height * 2, radius * 2), _dust, "Mound");
+        var mound = Part(PrimitiveType.Sphere, p, Vector3.zero, new Vector3(radius * 2, height * 2, radius * 2), _debris, "Mound");
+        mound.GetComponent<MeshFilter>().sharedMesh = UVSphere(radius, height);
         mound.AddComponent<MeshCollider>().sharedMesh = mound.GetComponent<MeshFilter>().sharedMesh;
 
         float Surface(float dist) => height * Mathf.Sqrt(Mathf.Max(0, 1 - (dist / radius) * (dist / radius)));
@@ -322,14 +418,14 @@ public static class SarCityBuilder
             var size = slab ? new Vector3(Rand(0.6f, 2.6f), Rand(0.15f, 0.3f), Rand(0.5f, 1.8f))
                             : Vector3.one * Rand(0.25f, 0.9f);
             var m = Chance(0.15f) ? _brick : Chance(0.2f) ? _burnt : Chance(0.5f) ? _concrete : _concreteDark;
-            Box(p, pos, size, m, "Chunk", size.x > 1.2f, RandRot(slab ? 35 : 180));
+            Box(p, pos, size, m, "Chunk", true, RandRot(slab ? 35 : 180));
         }
 
         for (int i = 0; i < Rng.Next(2, 5); i++)
         {
             float a = Rand(0, Mathf.PI * 2), dist = Rand(0.2f, 0.8f) * radius;
             var pos = new Vector3(Mathf.Cos(a) * dist, Surface(dist) * 0.6f + 0.5f, Mathf.Sin(a) * dist);
-            Box(p, pos, new Vector3(Rand(3, 5.5f), 0.3f, Rand(2, 3.5f)), _concreteDark, "LeaningSlab", true,
+            Box(p, pos, new Vector3(Rand(3, 5.5f), 0.3f, Rand(2, 3.5f)), _slab, "LeaningSlab", true,
                 Quaternion.Euler(Rand(20, 55), Rand(0, 360), Rand(-15, 15)));
         }
 
@@ -358,7 +454,22 @@ public static class SarCityBuilder
             float s = Rand(0.15f, 0.8f);
             pos.y = s * 0.3f;
             var m = Chance(0.3f) ? _concreteDark : Chance(0.2f) ? _brick : _concrete;
-            Box(root, pos, new Vector3(s * Rand(1, 2.5f), s * 0.6f, s), m, "Debris", rot: RandRot(40));
+            Box(root, pos, new Vector3(s * Rand(1, 2.5f), s * 0.6f, s), m, "Debris", true, RandRot(40));
+        }
+
+        // 주행로 위 낮은 잔해 (로봇이 밟고 넘어가며 차체가 기울어짐)
+        for (int i = 0; i < 160; i++)
+        {
+            int line = Rng.Next(4);
+            float c = (line - 1.5f) * Pitch;
+            float along = Rand(-len, len);
+            float off = Rand(-1.2f, 1.2f);
+            bool ns = Chance(0.5f);
+            var pos = ns ? new Vector3(c + off, 0, along) : new Vector3(along, 0, c + off);
+            var size = new Vector3(Rand(0.4f, 1.3f), Rand(0.07f, 0.22f), Rand(0.3f, 0.9f));
+            pos.y = size.y * 0.4f;
+            var m = Chance(0.3f) ? _concreteDark : Chance(0.2f) ? _brick : _concrete;
+            Box(root, pos, size, m, "LaneDebris", true, Quaternion.Euler(Rand(-8, 8), Rand(0, 180), Rand(-8, 8)));
         }
 
         // 쓰러진 전봇대
@@ -379,7 +490,7 @@ public static class SarCityBuilder
         for (int i = 0; i < 10; i++)
         {
             int line = Rng.Next(4);
-            float c = (line - 1.5f) * Pitch + (Chance(0.5f) ? 1 : -1) * Rand(4.3f, 5.5f);
+            float c = (line - 1.5f) * Pitch + (Chance(0.5f) ? 1 : -1) * Rand(4.9f, 5.8f);
             bool ns = Chance(0.5f);
             float along = Rand(-75, 75);
             var pos = ns ? new Vector3(c, 0, along) : new Vector3(along, 0, c);
@@ -551,7 +662,7 @@ public static class SarCityBuilder
     static float GroundAt(Vector3 p, out Vector3 normal)
     {
         normal = Vector3.up;
-        if (Physics.Raycast(p + Vector3.up * 30f, Vector3.down, out var hit, 60f))
+        if (Physics.Raycast(p + Vector3.up * 30f, Vector3.down, out var hit, 60f, ~(1 << SurvivorTracker.VictimLayer)))
         {
             normal = hit.normal;
             return hit.point.y;
@@ -641,6 +752,29 @@ public static class SarCityBuilder
             }
         }
 
+        // 건물 안 조난자 (출입구·창문 너머로 보임)
+        foreach (var lot in lots)
+        {
+            if (lot.collapsed || !Chance(0.5f)) continue;
+            Vector3 pos = lot.center;
+            for (int tries = 0; tries < 20; tries++)
+            {
+                var off = new Vector3(Rand(-lot.size / 2 + 1.4f, lot.size / 2 - 1.4f), 0, Rand(-lot.depth / 2 + 1.4f, lot.depth / 2 - 1.4f));
+                bool nearCol = false;
+                for (int i = -1; i <= 1; i += 2)
+                for (int j = -1; j <= 1; j += 2)
+                    if (new Vector2(off.x - i * lot.size / 4, off.z - j * lot.depth / 4).magnitude < 1.3f) nearCol = true;
+                if (!nearCol) { pos = lot.center + off; break; }
+            }
+            ClearClutter(pos, 1.4f);
+            pos.y = Physics.Raycast(pos + Vector3.up * 1.5f, Vector3.down, out var hit, 3f, ~(1 << SurvivorTracker.VictimLayer)) ? hit.point.y : 0f;
+            var pose = Pick(new[] { SarPose.Sitting, SarPose.LyingBack, SarPose.LyingFront, SarPose.Curled, SarPose.Waving });
+            var person = SarHumanBuilder.Build(index++, pose);
+            person.name += "_Indoor";
+            person.transform.SetParent(root);
+            person.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, Rand(0, 360), 0));
+        }
+
         // 길 위에 쓰러진 사람
         for (int i = 0; i < 4; i++)
         {
@@ -654,6 +788,99 @@ public static class SarCityBuilder
             person.transform.SetPositionAndRotation(pos, Quaternion.Euler(0, Rand(0, 360), 0));
         }
         Debug.Log($"[SAR] 조난자 {index}명 배치");
+    }
+
+    // ───────────────────────── 구조 기지 + 생존자 추적 ─────────────────────────
+    static void BuildRescueSystem(GameObject robot)
+    {
+        float c0 = -Pitch * 1.5f;
+        var basePos = new Vector3(c0, 0, c0 - 48f);
+
+        // 구조 기지: 바닥 패드, 텐트(적십자), 대기 중인 구급차, 깃대
+        var baseRoot = new GameObject("RescueBase").transform;
+        baseRoot.position = basePos;
+        var pad = Mat("BasePad", new Color(0.45f, 0.45f, 0.43f));
+        var tent = Mat("Tent", new Color(0.9f, 0.9f, 0.88f), 0.2f);
+        var red = Mat("BaseRed", new Color(0.8f, 0.05f, 0.05f));
+        Box(baseRoot, new Vector3(0, 0.02f, 0), new Vector3(24f, 0.04f, 20f), pad, "Pad");
+        Box(baseRoot, new Vector3(-8f, 1.25f, -3f), new Vector3(6f, 2.5f, 5f), tent, "Tent");
+        Box(baseRoot, new Vector3(-8f, 2.55f, -3f), new Vector3(2.4f, 0.04f, 0.7f), red, "TentCrossH");
+        Box(baseRoot, new Vector3(-8f, 2.55f, -3f), new Vector3(0.7f, 0.04f, 2.4f), red, "TentCrossV");
+        Box(baseRoot, new Vector3(-8f, 1.4f, -0.49f), new Vector3(1.6f, 0.45f, 0.02f), red, "TentFrontH");
+        Box(baseRoot, new Vector3(-8f, 1.4f, -0.49f), new Vector3(0.45f, 1.6f, 0.02f), red, "TentFrontV");
+        Part(PrimitiveType.Cylinder, baseRoot, new Vector3(6f, 3f, -6f), new Vector3(0.1f, 3f, 0.1f), Mat("Pole", new Color(0.7f, 0.7f, 0.7f), 0.6f, 0.8f), "FlagPole");
+        Box(baseRoot, new Vector3(6.6f, 5.4f, -6f), new Vector3(1.2f, 0.8f, 0.02f), red, "Flag");
+        var parked = AmbulanceFactory.Ambulance(baseRoot, out var lights, out _);
+        foreach (var l in lights) l.enabled = false;
+        parked.transform.localPosition = new Vector3(7f, 0, 3f);
+        parked.transform.localRotation = Quaternion.Euler(0, 90, 0);
+
+        var spot = new GameObject("DispatchSpot").transform;
+        spot.SetParent(baseRoot, false);
+        spot.localPosition = new Vector3(0, 0, 6f);
+
+        // 시스템
+        var sys = new GameObject("RescueSystem");
+        var dispatcher = sys.AddComponent<RescueDispatcher>();
+        dispatcher.baseSpot = spot;
+        dispatcher.streetLines = new[] { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch };
+
+        var tracker = sys.AddComponent<SurvivorTracker>();
+        tracker.streamer = robot.GetComponentInChildren<FrameStreamer>();
+        tracker.robot = robot.GetComponent<RobotController>();
+        tracker.eyes = robot.GetComponent<RobotEyes>();
+        tracker.dispatcher = dispatcher;
+        tracker.streetLines = dispatcher.streetLines;
+        tracker.streetWidth = Street;
+        tracker.mapHalfSize = Pitch * 1.5f + Street + 10f;
+        var people = GameObject.Find("People");
+        if (people != null) tracker.groundTruthPeople = people.transform;
+
+        // 로봇 탐색 범위·피할 조난자
+        var ctrl = robot.GetComponent<RobotController>();
+        float area = Pitch * 1.5f + Street / 2f + 6f;
+        ctrl.areaMin = new Vector2(-area, -area);
+        ctrl.areaMax = new Vector2(area, area);
+        if (people != null) ctrl.obstaclePeople = people.transform;
+
+        // 건물 중심 탐색: 건물·잔해 더미 둘레(벽에서 2.5 m) 8곳 + 건물 안 5곳. 빈 땅에는 탐색 지점을 두지 않는다
+        var perimeter = new List<Vector3>();
+        var interior = new List<Vector3>();
+        var centers = new List<Vector3>();
+        foreach (var lot in _lots)
+        {
+            float hx = lot.collapsed ? lot.size * 0.55f : lot.size / 2f;
+            float hz = lot.collapsed ? lot.size * 0.55f : lot.depth / 2f;
+            centers.Add(lot.center);
+            foreach (var n in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
+            {
+                bool alongX = Mathf.Abs(n.x) > 0.5f;
+                float outD = (alongX ? hx : hz) + 2.5f, tan = (alongX ? hz : hx) / 2f;
+                var tdir = Vector3.Cross(Vector3.up, n);
+                perimeter.Add(lot.center + n * outD + tdir * tan);
+                perimeter.Add(lot.center + n * outD - tdir * tan);
+            }
+            if (!lot.collapsed)
+            {
+                interior.Add(lot.center);
+                interior.Add(lot.center + new Vector3(lot.size / 4f, 0, 0));
+                interior.Add(lot.center - new Vector3(lot.size / 4f, 0, 0));
+                interior.Add(lot.center + new Vector3(0, 0, lot.depth / 4f));
+                interior.Add(lot.center - new Vector3(0, 0, lot.depth / 4f));
+            }
+        }
+        // 도로 위 탐색 지점 (14 m 간격) — 길가·도로 위 조난자
+        float[] lines = { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch };
+        float half = Pitch * 1.5f + Street / 2f;
+        foreach (var c in lines)
+            for (float a = -half; a <= half; a += 14f)
+            {
+                perimeter.Add(new Vector3(c, 0, a));
+                perimeter.Add(new Vector3(a, 0, c));
+            }
+        ctrl.perimeterViewpoints = perimeter.ToArray();
+        ctrl.interiorViewpoints = interior.ToArray();
+        ctrl.structureCenters = centers.ToArray();
     }
 
     // 로봇 순찰 경로: 도로 교차점을 지그재그로 돈다

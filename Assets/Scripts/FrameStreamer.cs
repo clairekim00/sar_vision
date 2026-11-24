@@ -1,18 +1,50 @@
-// 카메라 화면을 JPEG로 인코딩해서 Python(sar_vision, src/video_source.py의 UnitySource)으로 보낸다.
+// 카메라 화면을 Python(sar_vision)으로 보내고, Python의 탐지 결과·메시지를 받는다.
 //
-// 프로토콜 (프레임마다): [4바이트 big-endian uint32: JPEG 길이 N][N바이트 JPEG]
-// Python이 서버(WSL, 포트 5005), Unity가 클라이언트. Python이 꺼져 있으면 1초마다 다시 접속을 시도한다.
+// 프로토콜 (TCP, Python = 서버 / Unity = 클라이언트, 기본 localhost:5005)
+//   Unity → Python : [4바이트 big-endian 길이 N][N바이트 payload]
+//       payload[0] = 0 : 프레임  → [uint32 big-endian frameId][JPEG]
+//       payload[0] = 1 : 이벤트  → UTF-8 JSON (예: survivor_confirmed)
+//   Python → Unity : [4바이트 big-endian 길이 N][N바이트 UTF-8 JSON]
+//       {"type":"detections","id":frameId,"w":1280,"h":720,"dets":[{"x1":..,"y1":..,"x2":..,"y2":..,"conf":..}]}
+//       {"type":"alert_ack","survivor_id":1,"snapshot":"..."}
 //
-// 사용법: Main Camera에 붙인다. 별도의 StreamCamera(자식)가 고정 해상도로 렌더링하므로
-//         Game 뷰 크기와 상관없이 width x height 로 전송된다.
+// frameId별로 촬영 당시 카메라 자세를 기억해 두어, 탐지 박스를 월드 좌표로 바꿀 수 있게 한다(TryGetPose).
 
 using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
 using System.Net.Sockets;
+using System.Text;
 using System.Threading;
 using System.Threading.Tasks;
 using UnityEngine;
 using UnityEngine.Experimental.Rendering;
 using UnityEngine.Rendering;
+using UnityEngine.Rendering.Universal;
+
+[Serializable]
+public class SarDet
+{
+    public float x1, y1, x2, y2, conf;
+}
+
+[Serializable]
+public class SarMsg
+{
+    public string type;
+    public int id;
+    public int w, h;
+    public SarDet[] dets;
+    public int survivor_id;
+    public string snapshot;
+}
+
+public struct CamPose
+{
+    public Vector3 position;
+    public Quaternion rotation;
+    public float fov;
+}
 
 [RequireComponent(typeof(Camera))]
 public class FrameStreamer : MonoBehaviour
@@ -30,6 +62,15 @@ public class FrameStreamer : MonoBehaviour
     [Header("표시")]
     public bool showStatus = true;
     public bool showPreview = true;        // 화면 오른쪽 위에 전송 중인 영상 미리보기
+    public float overlayHold = 0.4f;       // 탐지 박스 표시 유지 시간
+
+    /// <summary>Python에서 탐지 결과가 오면 메인 스레드에서 호출.</summary>
+    public event Action<SarMsg> MessageReceived;
+
+    public bool Connected => _connected;
+
+    /// <summary>화면 연출용(빛줄기·위치 마커) 레이어. 로봇 카메라(전송 영상)에는 안 보인다.</summary>
+    public const int OverlayLayer = 2;   // 기본 레이어 Ignore Raycast
 
     Camera _mainCam;
     Camera _captureCam;
@@ -37,25 +78,37 @@ public class FrameStreamer : MonoBehaviour
     float _nextCapture;
     bool _readbackPending;
 
-    Thread _sender;
+    Thread _sender, _receiver;
     volatile bool _running;
     volatile bool _connected;
     volatile string _status = "시작 전";
+    NetworkStream _stream;
     int _sentFrames;
     float _fps, _fpsTimer;
-    int _fpsCount;
 
     readonly object _rawLock = new object();
     byte[] _latestRaw;
-    readonly AutoResetEvent _frameReady = new AutoResetEvent(false);
+    int _latestRawId;
+    readonly AutoResetEvent _wake = new AutoResetEvent(false);
+    readonly ConcurrentQueue<string> _outEvents = new ConcurrentQueue<string>();
+    readonly ConcurrentQueue<SarMsg> _inMessages = new ConcurrentQueue<SarMsg>();
+
+    // 프레임별 카메라 자세
+    int _captureId;
+    CamPose _renderedPose;
+    readonly Dictionary<int, CamPose> _poses = new Dictionary<int, CamPose>();
+    readonly Queue<int> _poseOrder = new Queue<int>();
+
+    // 미리보기 위 탐지 박스
+    SarMsg _overlay;
+    float _overlayTime = -10f;
+    static Texture2D _white;
 
     void Start()
     {
-        // Unity 창이 포커스를 잃어도(터미널을 보고 있어도) 계속 렌더링·전송
         Application.runInBackground = true;
 
         var main = _mainCam = GetComponent<Camera>();
-
         _rt = new RenderTexture(width, height, 24, RenderTextureFormat.ARGB32, RenderTextureReadWrite.sRGB);
         _rt.Create();
 
@@ -64,38 +117,92 @@ public class FrameStreamer : MonoBehaviour
         _captureCam = go.AddComponent<Camera>();
         _captureCam.CopyFrom(main);
         _captureCam.targetTexture = _rt;
+        _captureCam.cullingMask &= ~(1 << OverlayLayer);
+        // 로봇 카메라에는 영화식 후처리(비네팅·필름 그레인 등)를 넣지 않는다 — 탐지 정확도를 떨어뜨림
+        _captureCam.GetUniversalAdditionalCameraData().renderPostProcessing = false;
         _captureCam.depth = main.depth - 1;
         _captureCam.enabled = false;
+        _renderedPose = CurrentPose();
 
         _running = true;
-        _sender = new Thread(SendLoop) { IsBackground = true, Name = "FrameStreamer" };
+        _sender = new Thread(SendLoop) { IsBackground = true, Name = "FrameStreamer-send" };
         _sender.Start();
+    }
+
+    CamPose CurrentPose() => new CamPose
+    {
+        position = _captureCam.transform.position,
+        rotation = _captureCam.transform.rotation,
+        fov = _captureCam.fieldOfView,
+    };
+
+    /// <summary>frameId로 촬영 당시 카메라 자세를 찾는다.</summary>
+    public bool TryGetPose(int frameId, out CamPose pose) => _poses.TryGetValue(frameId, out pose);
+
+    /// <summary>화면 좌표(픽셀, 좌상단 원점)를 지나는 월드 광선.</summary>
+    public static Ray PixelRay(CamPose pose, float px, float py, float w, float h)
+    {
+        float t = Mathf.Tan(pose.fov * 0.5f * Mathf.Deg2Rad);
+        float x = (px / w * 2f - 1f) * t * (w / h);
+        float y = (1f - py / h * 2f) * t;
+        return new Ray(pose.position, pose.rotation * new Vector3(x, y, 1f).normalized);
+    }
+
+    /// <summary>Python으로 JSON 이벤트 전송 (접속 중일 때만).</summary>
+    public void SendEvent(string json)
+    {
+        if (!_connected) return;
+        _outEvents.Enqueue(json);
+        _wake.Set();
     }
 
     void LateUpdate()
     {
-        // 접속돼 있을 때만 추가 렌더링 (GPU 낭비 방지)
         _captureCam.enabled = _connected || showPreview;
         _captureCam.fieldOfView = _mainCam.fieldOfView;
 
-        if (!_connected || _readbackPending || Time.unscaledTime < _nextCapture)
-            return;
-
-        _nextCapture = Time.unscaledTime + 1f / targetFps;
-        _readbackPending = true;
-        AsyncGPUReadback.Request(_rt, 0, TextureFormat.RGBA32, OnReadback);
+        // 이번 LateUpdate에서 요청한 readback은 '지난 프레임'에 렌더링된 RT를 읽는다
+        if (_connected && !_readbackPending && Time.unscaledTime >= _nextCapture)
+        {
+            _nextCapture = Time.unscaledTime + 1f / targetFps;
+            _readbackPending = true;
+            int id = ++_captureId;
+            _poses[id] = _renderedPose;
+            _poseOrder.Enqueue(id);
+            while (_poseOrder.Count > 300) _poses.Remove(_poseOrder.Dequeue());
+            AsyncGPUReadback.Request(_rt, 0, TextureFormat.RGBA32, req => OnReadback(req, id));
+        }
+        _renderedPose = CurrentPose();   // 이번 프레임에 렌더링될 자세
     }
 
-    void OnReadback(AsyncGPUReadbackRequest req)
+    void OnReadback(AsyncGPUReadbackRequest req, int id)
     {
         _readbackPending = false;
         if (req.hasError || !_running) return;
-
         var data = req.GetData<byte>().ToArray();
-        lock (_rawLock) _latestRaw = data;
-        _frameReady.Set();
+        lock (_rawLock) { _latestRaw = data; _latestRawId = id; }
+        _wake.Set();
     }
 
+    void Update()
+    {
+        while (_inMessages.TryDequeue(out var msg))
+        {
+            if (msg.type == "detections") { _overlay = msg; _overlayTime = Time.unscaledTime; }
+            try { MessageReceived?.Invoke(msg); }
+            catch (Exception e) { Debug.LogException(e); }
+        }
+
+        _fpsTimer += Time.unscaledDeltaTime;
+        if (_fpsTimer >= 1f)
+        {
+            int sent = Interlocked.Exchange(ref _sentFrames, 0);
+            _fps = sent / _fpsTimer;
+            _fpsTimer = 0f;
+        }
+    }
+
+    // ── 네트워크 ──
     void SendLoop()
     {
         var header = new byte[4];
@@ -111,29 +218,31 @@ public class FrameStreamer : MonoBehaviour
                         throw new TimeoutException();
 
                     client.NoDelay = true;
-                    var stream = client.GetStream();
+                    _stream = client.GetStream();
+                    while (_outEvents.TryDequeue(out _)) { }
                     _connected = true;
                     _status = "연결됨";
+                    _receiver = new Thread(() => ReceiveLoop(_stream)) { IsBackground = true, Name = "FrameStreamer-recv" };
+                    _receiver.Start();
 
-                    while (_running)
+                    while (_running && client.Connected)
                     {
-                        if (!_frameReady.WaitOne(500)) continue;
+                        _wake.WaitOne(500);
 
-                        byte[] raw;
-                        lock (_rawLock) { raw = _latestRaw; _latestRaw = null; }
+                        while (_outEvents.TryDequeue(out var json))
+                        {
+                            var body = Encoding.UTF8.GetBytes(json);
+                            WritePacket(header, 1, null, body);
+                        }
+
+                        byte[] raw; int id;
+                        lock (_rawLock) { raw = _latestRaw; id = _latestRawId; _latestRaw = null; }
                         if (raw == null) continue;
 
                         // 백그라운드 스레드에서 인코딩 (EncodeArrayToJPG는 스레드 안전)
                         byte[] jpg = ImageConversion.EncodeArrayToJPG(
                             raw, GraphicsFormat.R8G8B8A8_UNorm, (uint)width, (uint)height, 0, jpegQuality);
-
-                        int n = jpg.Length;
-                        header[0] = (byte)(n >> 24);
-                        header[1] = (byte)(n >> 16);
-                        header[2] = (byte)(n >> 8);
-                        header[3] = (byte)n;
-                        stream.Write(header, 0, 4);
-                        stream.Write(jpg, 0, n);
+                        WritePacket(header, 0, BigEndian(id), jpg);
                         Interlocked.Increment(ref _sentFrames);
                     }
                 }
@@ -142,46 +251,118 @@ public class FrameStreamer : MonoBehaviour
             {
                 if (_connected) Debug.Log("[FrameStreamer] Python 연결이 끊겼습니다. 다시 접속을 시도합니다.");
                 _connected = false;
-                _status = $"Python 대기 중 ({host}:{port}) - python -m src.video_source unity";
+                _status = $"Python 대기 중 ({host}:{port}) - python -m src.pipeline";
                 if (_running) Thread.Sleep(1000);
             }
             finally
             {
                 _connected = false;
+                _stream = null;
             }
         }
     }
 
-    void Update()
+    void WritePacket(byte[] header, byte type, byte[] prefix, byte[] body)
     {
-        _fpsTimer += Time.unscaledDeltaTime;
-        if (_fpsTimer >= 1f)
+        int n = 1 + (prefix?.Length ?? 0) + body.Length;
+        header[0] = (byte)(n >> 24); header[1] = (byte)(n >> 16); header[2] = (byte)(n >> 8); header[3] = (byte)n;
+        _stream.Write(header, 0, 4);
+        _stream.WriteByte(type);
+        if (prefix != null) _stream.Write(prefix, 0, prefix.Length);
+        _stream.Write(body, 0, body.Length);
+    }
+
+    static byte[] BigEndian(int v) => new[] { (byte)(v >> 24), (byte)(v >> 16), (byte)(v >> 8), (byte)v };
+
+    void ReceiveLoop(NetworkStream stream)
+    {
+        var header = new byte[4];
+        try
         {
-            int sent = Interlocked.Exchange(ref _sentFrames, 0);
-            _fps = sent / _fpsTimer;
-            _fpsTimer = 0f;
+            while (_running && _connected)
+            {
+                ReadExact(stream, header, 4);
+                int n = (header[0] << 24) | (header[1] << 16) | (header[2] << 8) | header[3];
+                if (n <= 0 || n > 1 << 20) throw new Exception($"잘못된 메시지 길이 {n}");
+                var buf = new byte[n];
+                ReadExact(stream, buf, n);
+                var msg = JsonUtility.FromJson<SarMsg>(Encoding.UTF8.GetString(buf));
+                if (msg != null) _inMessages.Enqueue(msg);
+            }
+        }
+        catch (Exception) { /* 연결 종료 → SendLoop가 재접속 처리 */ }
+    }
+
+    static void ReadExact(NetworkStream s, byte[] buf, int n)
+    {
+        int off = 0;
+        while (off < n)
+        {
+            int r = s.Read(buf, off, n - off);
+            if (r <= 0) throw new Exception("closed");
+            off += r;
         }
     }
 
+    // ── 화면 표시 ──
     void OnGUI()
     {
         if (!showStatus) return;
         string text = _connected ? $"Stream: 연결됨  {width}x{height}  {_fps:0.0} fps" : $"Stream: {_status}";
         GUI.Label(new Rect(10, 10, 800, 24), text);
 
-        if (showPreview && _rt != null)
+        if (!showPreview || _rt == null) return;
+        const float w = 384f, h = 216f;
+        var r = new Rect(Screen.width - w - 10, 10, w, h);
+        GUI.DrawTexture(r, _rt, ScaleMode.StretchToFill, false);
+
+        bool fresh = _overlay != null && Time.unscaledTime - _overlayTime < overlayHold && _overlay.dets != null;
+        int count = 0;
+        if (fresh)
         {
-            const float w = 384f, h = 216f;
-            var r = new Rect(Screen.width - w - 10, 10, w, h);
-            GUI.DrawTexture(r, _rt, ScaleMode.ScaleToFit, false);
-            GUI.Label(new Rect(r.x, r.yMax + 2, w, 20), "드론 카메라 (Python으로 전송되는 화면)");
+            float sx = w / Mathf.Max(1, _overlay.w), sy = h / Mathf.Max(1, _overlay.h);
+            foreach (var d in _overlay.dets)
+            {
+                var b = new Rect(r.x + d.x1 * sx, r.y + d.y1 * sy, (d.x2 - d.x1) * sx, (d.y2 - d.y1) * sy);
+                DrawFrame(b, new Color(1f, 0.15f, 0.1f), 2f);
+                GUI.Label(new Rect(b.x, b.y - 16, 120, 18), $"person {d.conf:0.00}");
+                count++;
+            }
         }
+        var bar = new Rect(r.x, r.yMax + 2, w, 20);
+        if (count > 0)
+        {
+            DrawRect(bar, new Color(0.75f, 0.05f, 0.05f, 0.9f));
+            GUI.Label(new Rect(bar.x + 6, bar.y + 1, w, 20), $"HUMAN DETECTED  ({count})");
+        }
+        else
+        {
+            GUI.Label(bar, "로봇 카메라 (Python으로 전송 중)");
+        }
+    }
+
+    public static void DrawRect(Rect r, Color c)
+    {
+        if (_white == null) { _white = new Texture2D(1, 1); _white.SetPixel(0, 0, Color.white); _white.Apply(); }
+        var old = GUI.color;
+        GUI.color = c;
+        GUI.DrawTexture(r, _white);
+        GUI.color = old;
+    }
+
+    public static void DrawFrame(Rect r, Color c, float t)
+    {
+        DrawRect(new Rect(r.x, r.y, r.width, t), c);
+        DrawRect(new Rect(r.x, r.yMax - t, r.width, t), c);
+        DrawRect(new Rect(r.x, r.y, t, r.height), c);
+        DrawRect(new Rect(r.xMax - t, r.y, t, r.height), c);
     }
 
     void OnDestroy()
     {
         _running = false;
-        _frameReady.Set();
+        _wake.Set();
+        try { _stream?.Close(); } catch { }
         _sender?.Join(1500);
         if (_rt != null) _rt.Release();
     }

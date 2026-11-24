@@ -1,9 +1,15 @@
-// 궤도형 수색 로봇: 지면(잔해 포함)을 따라 주행하고, 센서 헤드를 좌우로 훑으며 수색한다.
+// 궤도형 수색 로봇: 지도 전체를 구석구석 탐색하며, 센서 헤드를 천천히 360° 돌려 사방을 살핀다.
 //
-// 자동(기본): waypoints를 따라 도로 순찰 + 헤드 좌우 스캔
+// 자동 탐색(기본):
+//   1) 시작 시 장애물 지도(NavGrid)를 만들고, 지도 전체에 일정 간격으로 탐색 지점을 깐다
+//      (도로·골목·건물 사이·무너진 건물 안쪽까지, 로봇이 갈 수 있는 곳만)
+//   2) 가장 가까운 미방문 지점까지 길을 찾아 이동 (지나가며 근처 지점은 방문 처리)
+//   3) 모든 지점을 방문하면 다시 처음부터
+// 센서 헤드: 이동 중에도 scanSpeed(도/초)로 계속 360° 회전 → 사방을 빠짐없이 촬영
+//
 // 조작:
 //   P 자동/수동 전환   W/S 전진/후진   A/D 회전   Shift 빠르게
-//   C 헤드 자동 스캔 켜기/끄기   마우스 오른쪽 드래그: 헤드 팬·틸트   F 탐조등   V 시점 전환
+//   C 헤드 회전 켜기/끄기   마우스 오른쪽 드래그: 헤드 팬·틸트   F 탐조등   V 시점 전환
 
 using System.Collections.Generic;
 using UnityEngine;
@@ -13,17 +19,30 @@ public class RobotController : MonoBehaviour
 {
     [Header("주행")]
     public bool autopilot = true;
-    public float speed = 2.2f;              // m/s
-    public float fastMultiplier = 2.5f;
+    public float speed = 1.2f;              // m/s (천천히 꼼꼼하게)
+    public float fastMultiplier = 3f;
     public float turnSpeed = 70f;           // 도/초
-    public Vector3[] waypoints;
+    public Vector3[] waypoints;             // (예비) 도로 순찰 경로 — explore가 꺼져 있을 때 사용
+
+    [Header("탐색")]
+    public bool explore = true;
+    public Vector2 areaMin = new Vector2(-105f, -105f);
+    public Vector2 areaMax = new Vector2(105f, 105f);
+    public float viewpointSpacing = 12f;    // 탐색 지점 간격 (m)
+    public float visitRadius = 5f;          // 이 거리 안으로 지나가면 방문 처리
+    public float lookahead = 2.5f;          // 경로 추종 시 앞쪽 목표 거리
+    public Transform obstaclePeople;        // 밟지 않도록 피할 조난자들
+    public Vector3[] perimeterViewpoints;   // 바깥 탐색 지점: 건물 둘레 + 도로 (있으면 격자 대신 사용)
+    public Vector3[] interiorViewpoints;    // 건물 안쪽 탐색 지점 (도착하면 멈춰서 한 바퀴 수색)
+    public Vector3[] structureCenters;      // 헤드가 바라볼 건물·잔해 중심
+    public float structureLookRange = 30f;
+    public float interiorVisitRadius = 1.5f;
 
     [Header("센서 헤드")]
     public Transform pan;
     public Transform tilt;
     public bool scan = true;
-    public float scanAmplitude = 70f;       // 좌우 ±도
-    public float scanPeriod = 7f;           // 초
+    public float scanSpeed = 20f;           // 도/초 — 한 바퀴 18초
     [Range(-30f, 60f)] public float tiltAngle = 4f;    // 아래로 숙인 각도
     public float lookSensitivity = 0.2f;
     public Light spotlight;
@@ -35,10 +54,54 @@ public class RobotController : MonoBehaviour
     public double baseLon = 126.9780;
 
     public float PanAngle => _panAngle;
+    public bool Focusing => Time.time < _focusUntil;
+    public bool Yielding { get; private set; }
+    public bool Investigating => _investigating;
+    public Vector3 InvestigateTarget => _invTarget;
+    public bool Dwelling => Time.time < _dwellUntil;
+    public int InteriorCount { get; private set; }
+    public int InteriorVisited { get; private set; }
 
-    float _yaw, _panAngle, _speedNow, _scanT;
+    // 미니맵용
+    public NavGrid Grid { get; private set; }
+    public IReadOnlyList<Vector3> Viewpoints => _viewpoints;
+    public IReadOnlyList<bool> Visited => _visited;
+    public IReadOnlyList<Vector3> CurrentPath => _path;
+    public int Rounds { get; private set; }
+    public int VisitedCount { get; private set; }
+
+    float _focusUntil;
+    Vector3 _focusPoint;
+
+    /// <summary>가까운 애매한 탐지: 이미 보고 있지 않으면 잠깐 멈춰서 바라본다.</summary>
+    public bool Hold(Vector3 worldPos, float duration = 2.5f)
+    {
+        if (Focusing || !autopilot) return false;
+        Focus(worldPos, duration);
+        return true;
+    }
+
+    /// <summary>멈춰서 헤드를 worldPos 쪽으로 돌려 duration초 동안 바라본다 (생존자 확인).</summary>
+    public void Focus(Vector3 worldPos, float duration)
+    {
+        _focusPoint = worldPos;
+        _focusUntil = Time.time + duration;
+    }
+
+    float _yaw, _panAngle, _speedNow, _sweepT, _blockedTime;
     int _wp;
     readonly List<Transform> _wheels = new List<Transform>();
+
+    readonly List<Vector3> _viewpoints = new List<Vector3>();
+    readonly List<bool> _visited = new List<bool>();
+    readonly List<bool> _interior = new List<bool>();
+    bool _investigating;
+    Vector3 _invTarget;
+    float _invUntil, _nextInvestigate, _dwellUntil;
+    List<Vector3> _path = new List<Vector3>();
+    int _pathIdx, _goal = -1;
+    Vector3 _stuckPos;
+    float _stuckTimer;
 
     void Start()
     {
@@ -46,10 +109,174 @@ public class RobotController : MonoBehaviour
         _yaw = transform.eulerAngles.y;
         foreach (var t in GetComponentsInChildren<Transform>())
             if (t.name.StartsWith("Wheel") || t.name == "Sprocket") _wheels.Add(t);
-        if (waypoints != null && waypoints.Length > 0) _wp = Nearest();
+        if (waypoints != null && waypoints.Length > 0) _wp = NearestWaypoint();
+        if (explore) BuildExploration();
+        _stuckPos = transform.position;
     }
 
-    int Nearest()
+    // ───────────────────────── 탐색 계획 ─────────────────────────
+    void BuildExploration()
+    {
+        float t0 = Time.realtimeSinceStartup;
+        Grid = NavGrid.Build(areaMin, areaMax, 1f, 0.8f, 0.45f, 1.6f, obstaclePeople, 0.6f);
+
+        var start = Grid.CellOf(transform.position);
+        Grid.NearestFree(start, 6, out start);
+        var dist = Grid.Flood(start);
+
+        var candidates = new List<Vector3>();
+        if (perimeterViewpoints != null && perimeterViewpoints.Length > 0) candidates.AddRange(perimeterViewpoints);
+        else
+            for (float z = areaMin.y + viewpointSpacing / 2; z < areaMax.y; z += viewpointSpacing)
+            for (float x = areaMin.x + viewpointSpacing / 2; x < areaMax.x; x += viewpointSpacing)
+                candidates.Add(new Vector3(x, 0, z));
+
+        foreach (var vp in candidates)
+        {
+            var c = Grid.CellOf(vp);
+            if (!Grid.NearestFree(c, 3, out c)) continue;
+            if (dist[c.x + c.y * Grid.w] < 0) continue;          // 갈 수 없는 곳
+            _viewpoints.Add(Grid.Center(c.x, c.y));
+            _visited.Add(false);
+            _interior.Add(false);
+        }
+        if (interiorViewpoints != null)
+            foreach (var p in interiorViewpoints)
+            {
+                var c = Grid.CellOf(p);
+                if (!Grid.NearestFree(c, 2, out c) || dist[c.x + c.y * Grid.w] < 0) continue;
+                _viewpoints.Add(Grid.Center(c.x, c.y));
+                _visited.Add(false);
+                _interior.Add(true);
+                InteriorCount++;
+            }
+        Debug.Log($"[SAR] 탐색 지도 생성: {Grid.w}x{Grid.h} 칸, 탐색 지점 {_viewpoints.Count}개 (건물 안 {InteriorCount}) ({(Time.realtimeSinceStartup - t0) * 1000:0} ms)");
+    }
+
+    void MarkVisited()
+    {
+        Vector3 p = Flat(transform.position);
+        for (int i = 0; i < _viewpoints.Count; i++)
+        {
+            if (_visited[i]) continue;
+            float r = _interior[i] ? interiorVisitRadius : visitRadius;
+            if ((Flat(_viewpoints[i]) - p).sqrMagnitude >= r * r) continue;
+            _visited[i] = true;
+            VisitedCount++;
+            if (_interior[i])
+            {
+                InteriorVisited++;
+                _dwellUntil = Time.time + 360f / Mathf.Max(5f, scanSpeed);   // 건물 안: 멈춰서 헤드 한 바퀴
+            }
+        }
+    }
+
+    bool PlanNext()
+    {
+        if (Grid == null || _viewpoints.Count == 0) return false;
+        if (VisitedCount >= _viewpoints.Count)
+        {
+            for (int i = 0; i < _visited.Count; i++) _visited[i] = false;
+            VisitedCount = 0;
+            InteriorVisited = 0;
+            Rounds++;
+            Debug.Log($"[SAR] 전체 구역 탐색 {Rounds}회 완료 → 다시 처음부터");
+        }
+
+        var start = Grid.CellOf(transform.position);
+        if (!Grid.NearestFree(start, 6, out start)) return false;
+        var dist = Grid.Flood(start);
+
+        int best = -1, bestD = int.MaxValue;
+        for (int i = 0; i < _viewpoints.Count; i++)
+        {
+            if (_visited[i]) continue;
+            var c = Grid.CellOf(_viewpoints[i]);
+            int d = dist[c.x + c.y * Grid.w];
+            if (d < 0) { _visited[i] = true; VisitedCount++; continue; }   // 막혀서 못 감
+            if (d < bestD) { bestD = d; best = i; }
+        }
+        if (best < 0) return false;
+
+        _goal = best;
+        _path = Grid.PathTo(Grid.CellOf(_viewpoints[best]));
+        _pathIdx = 0;
+        return _path.Count > 0;
+    }
+
+    /// <summary>경로에서 '장애물 없이 곧장 갈 수 있는' 가장 먼 점 (최대 lookahead+2 m). 모서리·벽을 질러가지 않는다.</summary>
+    Vector3 PathTarget()
+    {
+        Vector3 p = Flat(transform.position);
+        while (_pathIdx < _path.Count - 1 && (Flat(_path[_pathIdx]) - p).magnitude < 1.0f) _pathIdx++;
+        int best = _pathIdx;
+        for (int j = _pathIdx + 1; j < _path.Count; j++)
+        {
+            if ((Flat(_path[j]) - p).magnitude > lookahead + 2f || !LineFree(p, _path[j])) break;
+            best = j;
+        }
+        return _path[best];
+    }
+
+    bool LineFree(Vector3 a, Vector3 b)
+    {
+        float len = (Flat(b) - Flat(a)).magnitude;
+        int n = Mathf.Max(1, Mathf.CeilToInt(len / 0.4f));
+        for (int i = 1; i <= n; i++)
+            if (!Grid.Free(Grid.CellOf(Vector3.Lerp(a, b, i / (float)n)))) return false;
+        return true;
+    }
+
+    /// <summary>차체가 p에 있을 때 벽·큰 잔해와 겹치는지 (낮은 잔해는 넘어갈 수 있으므로 무시).</summary>
+    bool BodyBlocked(Vector3 p, float yaw) =>
+        Physics.CheckBox(p + Vector3.up * 1.0f, new Vector3(0.5f, 0.45f, 0.72f), Quaternion.Euler(0, yaw, 0), ~0, QueryTriggerInteraction.Ignore);
+
+    /// <summary>
+    /// 애매하게 탐지된 지점을 가까이 가서 확인한다: target에서 2.5~5.5 m 떨어진 갈 수 있는 칸으로 이동 후 바라봄.
+    /// 이미 확인 중이거나 최근에 확인했으면 false.
+    /// </summary>
+    public bool Investigate(Vector3 target)
+    {
+        if (!autopilot || Grid == null || _investigating || Focusing || Time.time < _nextInvestigate) return false;
+        if ((Flat(target) - Flat(transform.position)).magnitude < 4.5f) return false; // 이미 충분히 가까움
+
+        var start = Grid.CellOf(transform.position);
+        if (!Grid.NearestFree(start, 6, out start)) return false;
+        var dist = Grid.Flood(start);
+        var tc = Grid.CellOf(target);
+        int best = -1, bestD = int.MaxValue;
+        for (int dz = -6; dz <= 6; dz++)
+        for (int dx = -6; dx <= 6; dx++)
+        {
+            int x = tc.x + dx, z = tc.y + dz;
+            if (!Grid.Free(x, z)) continue;
+            float r = new Vector2(dx, dz).magnitude * Grid.cell;
+            if (r < 2.5f || r > 4f) continue;            // 3~4 m 앞까지
+            int d = dist[x + z * Grid.w];
+            if (d >= 0 && d < bestD) { bestD = d; best = x + z * Grid.w; }
+        }
+        if (best < 0) return false;
+
+        _path = Grid.PathTo(new Vector2Int(best % Grid.w, best / Grid.w));
+        if (_path.Count == 0) return false;
+        _pathIdx = 0;
+        _goal = -1;
+        _invTarget = target;
+        _investigating = true;
+        _invUntil = Time.time + 40f;
+        Debug.Log($"[SAR] 의심 지점 확인하러 이동: {LatLonText(target)} (경로 {_path.Count} m)");
+        return true;
+    }
+
+    void EndInvestigate(bool look)
+    {
+        _investigating = false;
+        _nextInvestigate = Time.time + 2f;
+        _path.Clear();
+        if (look) Focus(_invTarget, 4f);
+    }
+
+    int NearestWaypoint()
     {
         int best = 0;
         float bd = float.MaxValue;
@@ -63,6 +290,26 @@ public class RobotController : MonoBehaviour
 
     static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
 
+    /// <summary>가장 가까운 건물·잔해 중심의 방향(차체 기준 각도). 범위 안에 없으면 false.</summary>
+    bool NearestStructure(out float panAngle)
+    {
+        panAngle = 0f;
+        if (structureCenters == null || structureCenters.Length == 0) return false;
+        Vector3 p = Flat(transform.position);
+        float best = structureLookRange * structureLookRange;
+        int bi = -1;
+        for (int i = 0; i < structureCenters.Length; i++)
+        {
+            float d = (Flat(structureCenters[i]) - p).sqrMagnitude;
+            if (d < best) { best = d; bi = i; }
+        }
+        if (bi < 0) return false;
+        Vector3 local = transform.InverseTransformPoint(structureCenters[bi]);
+        panAngle = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
+        return true;
+    }
+
+    // ───────────────────────── 매 프레임 ─────────────────────────
     void Update()
     {
         var kb = Keyboard.current;
@@ -76,22 +323,37 @@ public class RobotController : MonoBehaviour
             if (kb.fKey.wasPressedThisFrame && spotlight != null) spotlight.enabled = !spotlight.enabled;
         }
 
-        // ── 주행 ──
-        float targetSpeed = 0f;
-        float spd = speed * (kb != null && kb.leftShiftKey.isPressed ? fastMultiplier : 1f);
+        if (explore) MarkVisited();
 
-        if (autopilot && waypoints != null && waypoints.Length > 0)
+        // ── 주행 목표 ──
+        float targetSpeed = 0f;
+        Yielding = false;
+        float spd = speed * (kb != null && kb.leftShiftKey.isPressed ? fastMultiplier : 1f);
+        Vector3? steerTo = null;
+
+        if (Focusing || Dwelling)
         {
-            Vector3 to = Flat(waypoints[_wp]) - Flat(transform.position);
-            if (to.magnitude < 1.5f)
-            {
-                _wp = (_wp + 1) % waypoints.Length;
-                to = Flat(waypoints[_wp]) - Flat(transform.position);
-            }
-            float targetYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
-            _yaw = Mathf.MoveTowardsAngle(_yaw, targetYaw, turnSpeed * dt);
-            float align = Mathf.Clamp01(1f - Mathf.Abs(Mathf.DeltaAngle(_yaw, targetYaw)) / 45f);
-            targetSpeed = spd * align;
+            targetSpeed = 0f;
+        }
+        else if (autopilot && _investigating)
+        {
+            bool arrived = _path.Count == 0 || (_pathIdx >= _path.Count - 1 && (Flat(_path[_path.Count - 1]) - Flat(transform.position)).magnitude < 1.2f);
+            if (arrived) EndInvestigate(true);
+            else if (Time.time > _invUntil) EndInvestigate(false);
+            else { steerTo = PathTarget(); targetSpeed = spd; }
+        }
+        else if (autopilot && explore && Grid != null)
+        {
+            bool needPlan = _goal < 0 || _path.Count == 0 || _visited[_goal] ||
+                            (_pathIdx >= _path.Count - 1 && (Flat(_path[_path.Count - 1]) - Flat(transform.position)).magnitude < 1.5f);
+            if (needPlan) PlanNext();
+            if (_path.Count > 0) { steerTo = PathTarget(); targetSpeed = spd; }
+        }
+        else if (autopilot && waypoints != null && waypoints.Length > 0)
+        {
+            if ((Flat(waypoints[_wp]) - Flat(transform.position)).magnitude < 1.5f) _wp = (_wp + 1) % waypoints.Length;
+            steerTo = waypoints[_wp];
+            targetSpeed = spd;
         }
         else if (kb != null)
         {
@@ -100,35 +362,113 @@ public class RobotController : MonoBehaviour
             if (kb.aKey.isPressed) _yaw -= turnSpeed * dt;
             if (kb.dKey.isPressed) _yaw += turnSpeed * dt;
         }
-        _speedNow = Mathf.MoveTowards(_speedNow, targetSpeed, 3f * dt);
+
+        if (steerTo.HasValue)
+        {
+            Vector3 to = Flat(steerTo.Value) - Flat(transform.position);
+            if (to.sqrMagnitude > 0.01f)
+            {
+                float targetYaw = Mathf.Atan2(to.x, to.z) * Mathf.Rad2Deg;
+                _yaw = Mathf.MoveTowardsAngle(_yaw, targetYaw, turnSpeed * dt);
+                float align = Mathf.Clamp01(1f - Mathf.Abs(Mathf.DeltaAngle(_yaw, targetYaw)) / 45f);
+                targetSpeed *= align;                       // 방향을 돌리는 동안은 제자리 회전
+            }
+        }
+
+        // 구급차가 바로 앞에 있으면 양보
+        foreach (var v in RescueVehicle.All)
+        {
+            if (v == null) continue;
+            Vector3 tv = v.transform.position - transform.position;
+            tv.y = 0;
+            if (tv.magnitude < 7f && Vector3.Dot(transform.forward, tv.normalized) > 0.4f) { targetSpeed = Mathf.Min(targetSpeed, 0f); Yielding = true; }
+        }
+        _speedNow = Mathf.MoveTowards(_speedNow, targetSpeed, (Yielding ? 8f : 3f) * dt);
+
+        // 끼임 감지: 이동 명령 중인데 5초 동안 1 m도 못 가면 다른 지점으로
+        if (autopilot && explore && !Focusing && !Yielding)
+        {
+            _stuckTimer += dt;
+            if (_stuckTimer > 5f)
+            {
+                bool stuck = (Flat(transform.position) - Flat(_stuckPos)).magnitude < 1f && !Dwelling;
+                if (stuck && _investigating) EndInvestigate(false);
+                else if (stuck && _goal >= 0 && !_visited[_goal])
+                {
+                    _visited[_goal] = true;
+                    VisitedCount++;
+                    _goal = -1;
+                }
+                _stuckTimer = 0f;
+                _stuckPos = transform.position;
+            }
+        }
 
         Vector3 fwd = Quaternion.Euler(0, _yaw, 0) * Vector3.forward;
         Vector3 pos = transform.position + fwd * _speedNow * dt;
 
-        // ── 지면 따라가기: 앞뒤좌우 4점 레이캐스트로 높이·기울기 ──
+        // 충돌: 벽을 뚫고 지나가지 않도록, 새 위치가 막히면 제자리 (경로 재계획은 끼임 감지가 처리)
+        if (Mathf.Abs(_speedNow) > 0.01f && BodyBlocked(pos, _yaw) && !BodyBlocked(transform.position, _yaw))
+        {
+            pos = transform.position;
+            _speedNow = 0f;
+            _blockedTime += dt;
+            if (_blockedTime > 1.5f)
+            {
+                _blockedTime = 0f;
+                if (_investigating) EndInvestigate(false);
+                else if (_goal >= 0 && !_visited[_goal]) { _visited[_goal] = true; VisitedCount++; }
+                _goal = -1;
+                _path.Clear();
+            }
+        }
+        else _blockedTime = 0f;
+
+        // ── 지면 따라가기: 양쪽 궤도의 앞·뒤 4점에서 높이를 재서 차체 높이·기울기 결정 ──
         Vector3 right = Vector3.Cross(Vector3.up, fwd);
-        float hF = Ground(pos + fwd * 0.65f), hB = Ground(pos - fwd * 0.65f);
-        float hR = Ground(pos + right * 0.5f), hL = Ground(pos - right * 0.5f);
-        float targetY = Mathf.Max((hF + hB + hR + hL) / 4f, Ground(pos));
-        pos.y = Mathf.Lerp(transform.position.y, targetY, 1f - Mathf.Exp(-10f * dt));
+        const float halfLen = 0.7f, halfW = 0.57f;
+        float hFL = Ground(pos + fwd * halfLen - right * halfW), hFR = Ground(pos + fwd * halfLen + right * halfW);
+        float hBL = Ground(pos - fwd * halfLen - right * halfW), hBR = Ground(pos - fwd * halfLen + right * halfW);
+        float hF = Mathf.Max(hFL, hFR), hB = Mathf.Max(hBL, hBR);     // 궤도는 높은 쪽에 걸친다
+        float hL = Mathf.Max(hFL, hBL), hR = Mathf.Max(hFR, hBR);
+        float maxH = Mathf.Max(hF, hB);
+        float targetY = Mathf.Max((hF + hB) * 0.5f, maxH - 0.2f);
+        float k = targetY > transform.position.y ? 18f : 9f;          // 올라탈 때는 빠르게, 내려올 때는 부드럽게
+        pos.y = Mathf.Lerp(transform.position.y, targetY, 1f - Mathf.Exp(-k * dt));
 
-        float pitch = Mathf.Atan2(hB - hF, 1.3f) * Mathf.Rad2Deg;
-        float roll = Mathf.Atan2(hL - hR, 1.0f) * Mathf.Rad2Deg;
-        var targetRot = Quaternion.Euler(Mathf.Clamp(pitch, -30, 30), _yaw, Mathf.Clamp(roll, -25, 25));
-        transform.SetPositionAndRotation(pos, Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-8f * dt)));
+        float pitch = Mathf.Atan2(hB - hF, halfLen * 2f) * Mathf.Rad2Deg;
+        float roll = Mathf.Atan2(hL - hR, halfW * 2f) * Mathf.Rad2Deg;
+        var targetRot = Quaternion.Euler(Mathf.Clamp(pitch, -35, 35), _yaw, Mathf.Clamp(roll, -30, 30));
+        transform.SetPositionAndRotation(pos, Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-12f * dt)));
 
-        // ── 센서 헤드 ──
+        // ── 센서 헤드: 천천히 360° 회전 ──
         if (mouse != null && mouse.rightButton.isPressed)
         {
             Vector2 d = mouse.delta.ReadValue();
             scan = false;
-            _panAngle = Mathf.Clamp(_panAngle + d.x * lookSensitivity, -170f, 170f);
+            _panAngle = Mathf.DeltaAngle(0, _panAngle + d.x * lookSensitivity);
             tiltAngle = Mathf.Clamp(tiltAngle - d.y * lookSensitivity, -30f, 60f);
+        }
+        else if (Focusing && pan != null)
+        {
+            Vector3 local = transform.InverseTransformPoint(_focusPoint);
+            float want = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
+            _panAngle = Mathf.MoveTowardsAngle(_panAngle, want, 90f * dt);
         }
         else if (scan)
         {
-            _scanT += dt;
-            _panAngle = Mathf.Sin(_scanT * Mathf.PI * 2f / scanPeriod) * scanAmplitude;
+            if (Dwelling || !NearestStructure(out float toward))
+            {
+                // 건물 안에서 멈춰 있을 때·주변에 건물이 없을 때: 천천히 360° 회전
+                _panAngle = Mathf.DeltaAngle(0, _panAngle + scanSpeed * dt);
+            }
+            else
+            {
+                // 가장 가까운 건물 쪽을 중심으로 ±70° 천천히 훑기
+                _sweepT += dt;
+                float want = toward + Mathf.Sin(_sweepT * Mathf.PI * 2f / 9f) * 70f;
+                _panAngle = Mathf.MoveTowardsAngle(_panAngle, want, scanSpeed * 1.5f * dt);
+            }
         }
         if (pan != null) pan.localRotation = Quaternion.Euler(0, _panAngle, 0);
         if (tilt != null) tilt.localRotation = Quaternion.Euler(tiltAngle, 0, 0);
@@ -141,23 +481,38 @@ public class RobotController : MonoBehaviour
     float Ground(Vector3 p)
     {
         // 로봇 자신은 콜라이더가 없으므로 그냥 아래로 쏜다
-        if (Physics.Raycast(new Vector3(p.x, transform.position.y + 1.5f, p.z), Vector3.down, out var hit, 6f))
+        if (Physics.Raycast(new Vector3(p.x, transform.position.y + 1.5f, p.z), Vector3.down, out var hit, 6f, ~(1 << SurvivorTracker.VictimLayer), QueryTriggerInteraction.Ignore))
             return hit.point.y;
         return transform.position.y;
+    }
+
+    public Vector2 ToLatLon(Vector3 world)
+    {
+        double lat = baseLat + world.z / 111320.0;
+        double lon = baseLon + world.x / (111320.0 * System.Math.Cos(baseLat * System.Math.PI / 180.0));
+        return new Vector2((float)lat, (float)lon);
+    }
+
+    public string LatLonText(Vector3 world)
+    {
+        double lat = baseLat + world.z / 111320.0;
+        double lon = baseLon + world.x / (111320.0 * System.Math.Cos(baseLat * System.Math.PI / 180.0));
+        return $"{lat:0.00000}, {lon:0.00000}";
     }
 
     void OnGUI()
     {
         if (!showHud) return;
-        double lat = baseLat + transform.position.z / 111320.0;
-        double lon = baseLon + transform.position.x / (111320.0 * System.Math.Cos(baseLat * System.Math.PI / 180.0));
         float heading = (transform.eulerAngles.y + 360f) % 360f;
 
         var box = new Rect(10, 30, 430, 110);
         GUI.Box(box, GUIContent.none);
-        GUI.Label(new Rect(18, 34, 420, 22), $"SEARCH MODE  [{(autopilot ? "자동 순찰" : "수동")}]  헤드 스캔 {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
-        GUI.Label(new Rect(18, 54, 420, 22), $"Location : {lat:0.00000}, {lon:0.00000}   방향 {heading:000}°");
-        GUI.Label(new Rect(18, 74, 420, 22), $"속도 {_speedNow:0.0} m/s   헤드 팬 {_panAngle:0}° 틸트 {tiltAngle:0}°");
-        GUI.Label(new Rect(18, 98, 420, 40), "P 자동/수동  WASD 주행  C 스캔  F 조명  V 시점\n우클릭 드래그: 헤드 조작");
+        string mode = Focusing ? "TARGET LOCK" : Yielding ? "YIELD (구급차 대기)" : _investigating ? "INVESTIGATE (가까이 확인)"
+                    : Dwelling ? "INDOOR SCAN (건물 내부 수색)" : "SEARCH MODE";
+        GUI.Label(new Rect(18, 34, 420, 22), $"{mode}  [{(autopilot ? "자동 탐색" : "수동")}]  헤드 360° {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
+        GUI.Label(new Rect(18, 54, 420, 22), $"Location : {LatLonText(transform.position)}   방향 {heading:000}°");
+        float pct = _viewpoints.Count > 0 ? 100f * VisitedCount / _viewpoints.Count : 0f;
+        GUI.Label(new Rect(18, 74, 420, 22), $"탐색 {VisitedCount}/{_viewpoints.Count} ({pct:0}%)  건물 안 {InteriorVisited}/{InteriorCount}{(Rounds > 0 ? $"  {Rounds + 1}회차" : "")}  {_speedNow:0.0} m/s");
+        GUI.Label(new Rect(18, 98, 420, 40), "P 자동/수동  WASD 주행  C 헤드 회전  F 조명  V 시점  Tab 구조대\n우클릭 드래그: 헤드 조작   Shift: 빠르게");
     }
 }

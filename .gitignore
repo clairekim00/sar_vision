@@ -38,3 +38,7 @@ crashlytics-build.properties
 /Assets/Materials.meta
 /Assets/People/
 /Assets/People.meta
+
+# tools/fetch_unity_assets.py 로 받는 Poly Haven 실사 텍스처·HDRI (CC0)
+/Assets/SARAssets/
+/Assets/SARAssets.meta
