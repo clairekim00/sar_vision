@@ -44,7 +44,9 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
   - `UnitySource` 수신 쪽 완성: 포트 5005, `[4바이트 길이][JPEG]` 프로토콜, 재접속 지원
     → U4에서는 Unity C# 송신 스크립트만 만들면 됨
   - 기본 입력은 `unity` (웹캠 불필요. 웹캠·RTSP 코드는 나중에 실제 카메라용으로 남겨 둠)
-- [ ] **4. `src/pipeline.py`**: 입력 → 탐지 → 박스 표시 → 이벤트 저장 (`captures/`, `logs/`)
+- [x] **4. `src/pipeline.py`**: Unity 프레임 → YOLO → 탐지 박스를 Unity로 전송 → 생존자 확정 이벤트 처리 (2026-11-25)
+  - 구조대 알림(`RescueNotifier`): `logs/rescue_alerts.jsonl`, `logs/survivors.csv`, 스냅샷 `captures/survivor_*.jpg`
+  - 기본 탐지 설정: yolo11n, imgsz 960, conf 0.15, 어두우면 CLAHE 보정
 - [ ] **5. `src/gui.py`**: PySide6 GUI (실시간 영상, 탐지 목록, 시작·정지)
 - [ ] **6. `src/train.py`**: `data/`로 YOLO 파인튜닝
 - [ ] **7. `main.py`**: 실행 진입점
@@ -88,6 +90,15 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
 - Python 쪽 Unity 수신(`UnitySource`)은 3단계에서 이미 완성됨
 - 그래서 바닥 + 사람 몇 명 + 카메라만 있는 **최소 장면**으로 U4 연결을 먼저 하고,
   탐지 결과를 보면서 맵(U2)과 드론 카메라(U3)를 키운다
+
+### 2026-11-25 진행 내용 (Unity)
+
+- 생존자 발견 → 구조대 위치 전송 → 구급차 출동·도착 (구조대원 하차), 미니맵·RESCUE TARGET 패널
+- 로봇 탐색: 장애물 지도(NavGrid) + 건물 둘레·건물 안·도로 탐색 지점을 가까운 순으로 방문, 헤드 360°/건물 쪽 훑기
+- 'person' 박스가 보이면 3~4 m까지 다가가 멈춰서 확인, 깊이 센서 방식 위치 추정, 구조대원 제외
+- 충돌 검사(벽 통과 방지), 출입구로만 건물 진입, 궤도 자국, 잔해 위 차체 기울기, 구급차 회피
+- 실사화: Poly Haven PBR 텍스처·HDRI(`tools/fetch_unity_assets.py`), 후처리, 로봇 재디자인, 탐조등·투광등
+- **남은 핵심 문제: 누워 있는·깔린 사람 탐지 (기본 YOLO 1/19)** → U5(합성 데이터) + U6(파인튜닝) 필요
 
 ## 메모
 

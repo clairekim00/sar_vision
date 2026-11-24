@@ -17,6 +17,8 @@ source 문자열 규칙 (Settings.source):
 
 from __future__ import annotations
 
+import json
+import queue
 import socket
 import struct
 import threading
@@ -181,18 +183,22 @@ class OpenCVSource(VideoSource):
             self._cap = None
 
 
-# ── Unity: TCP로 JPEG 프레임 수신 ─────────────────────────
+# ── Unity: TCP 양방향 (프레임·이벤트 수신, 탐지 결과 송신) ─────────
 class UnitySource(VideoSource):
-    """Python이 서버, Unity가 클라이언트.
+    """Python이 서버, Unity가 클라이언트 (Unity 쪽: Assets/Scripts/FrameStreamer.cs).
 
-    프로토콜 (프레임마다):
-        [4바이트 big-endian uint32: JPEG 길이 N][N바이트 JPEG]
+    Unity → Python : [4바이트 big-endian 길이 N][N바이트 payload]
+        payload[0] == 0 : 프레임  [uint32 big-endian frame_id][JPEG]
+        payload[0] == 1 : 이벤트  UTF-8 JSON  (예: {"type": "survivor_confirmed", ...})
+    Python → Unity : [4바이트 big-endian 길이 N][N바이트 UTF-8 JSON]  (send_json)
 
     Unity(Windows)는 localhost:port 로 접속한다 (WSL2가 Windows의 localhost를 WSL로 전달).
     접속이 끊기면 다시 접속을 기다린다.
     """
 
     MAX_FRAME_BYTES = 20 * 1024 * 1024
+    TYPE_FRAME = 0
+    TYPE_EVENT = 1
 
     def __init__(self, port: int = UNITY_DEFAULT_PORT, host: str = "0.0.0.0"):
         super().__init__()
@@ -201,10 +207,13 @@ class UnitySource(VideoSource):
         self.name = f"unity:{port}"
         self.is_live = True
         self.connected = False
+        self.last_frame_id = -1          # read()가 돌려준 프레임의 id (Unity가 카메라 자세를 찾는 키)
 
         self._server: socket.socket | None = None
         self._conn: socket.socket | None = None
+        self._send_lock = threading.Lock()
         self._latest = _LatestFrame()
+        self._events: queue.Queue[dict] = queue.Queue()
         self._thread: threading.Thread | None = None
         self._frame_times: list[float] = []
 
@@ -240,23 +249,33 @@ class UnitySource(VideoSource):
                     log.warning("Unity 연결 끊김: %s", e)
             finally:
                 self.connected = False
-                conn.close()
                 self._conn = None
+                conn.close()
 
     def _recv_loop(self, conn: socket.socket) -> None:
         conn.settimeout(None)
         while self._opened:
             (size,) = struct.unpack(">I", _recv_exact(conn, 4))
-            if size == 0 or size > self.MAX_FRAME_BYTES:
-                raise ConnectionError(f"잘못된 프레임 크기: {size}")
+            if size < 2 or size > self.MAX_FRAME_BYTES:
+                raise ConnectionError(f"잘못된 메시지 크기: {size}")
             data = _recv_exact(conn, size)
-            frame = cv2.imdecode(np.frombuffer(data, np.uint8), cv2.IMREAD_COLOR)
-            if frame is None:
-                log.warning("JPEG 디코딩 실패 (%d bytes)", size)
-                continue
-            self.height, self.width = frame.shape[:2]
-            self._update_fps()
-            self._latest.put(frame)
+            kind = data[0]
+            if kind == self.TYPE_FRAME:
+                (frame_id,) = struct.unpack(">I", data[1:5])
+                frame = cv2.imdecode(np.frombuffer(data, np.uint8, offset=5), cv2.IMREAD_COLOR)
+                if frame is None:
+                    log.warning("JPEG 디코딩 실패 (%d bytes)", size)
+                    continue
+                self.height, self.width = frame.shape[:2]
+                self._update_fps()
+                self._latest.put((frame_id, frame))
+            elif kind == self.TYPE_EVENT:
+                try:
+                    self._events.put(json.loads(data[1:].decode("utf-8")))
+                except (UnicodeDecodeError, json.JSONDecodeError) as e:
+                    log.warning("이벤트 해석 실패: %s", e)
+            else:
+                raise ConnectionError(f"알 수 없는 메시지 종류: {kind}")
 
     def _update_fps(self) -> None:
         now = time.perf_counter()
@@ -267,12 +286,42 @@ class UnitySource(VideoSource):
     def read(self, timeout: float = 1.0) -> np.ndarray | None:
         if not self._opened:
             return None
-        return self._latest.get(timeout)
+        item = self._latest.get(timeout)
+        if item is None:
+            return None
+        self.last_frame_id, frame = item
+        return frame
+
+    def send_json(self, obj: dict) -> bool:
+        """Unity로 JSON 메시지 전송. 접속돼 있지 않으면 False."""
+        conn = self._conn
+        if conn is None:
+            return False
+        body = json.dumps(obj, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+        try:
+            with self._send_lock:
+                conn.sendall(struct.pack(">I", len(body)) + body)
+            return True
+        except OSError:
+            return False
+
+    def poll_events(self) -> list[dict]:
+        """Unity에서 온 이벤트를 모두 꺼낸다."""
+        out = []
+        while True:
+            try:
+                out.append(self._events.get_nowait())
+            except queue.Empty:
+                return out
 
     def release(self) -> None:
         self._opened = False
         for s in (self._conn, self._server):
             if s:
+                try:
+                    s.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
                 try:
                     s.close()
                 except OSError:

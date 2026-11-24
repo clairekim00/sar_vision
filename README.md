@@ -53,9 +53,9 @@ python -m src.config   # 현재 설정 확인
 |------|--------|------|
 | `SAR_MODEL` | `yolo11n.pt` | `models/` 안의 파일명 또는 경로 |
 | `SAR_DEVICE` | `auto` | `auto` / `cpu` / `cuda:0` |
-| `SAR_CONF` | `0.4` | 신뢰도 임계값 |
+| `SAR_CONF` | `0.15` | 탐지 전송 임계값 (Unity에서 의심 지점·확정 판단) |
 | `SAR_IOU` | `0.5` | NMS IoU 임계값 |
-| `SAR_IMGSZ` | `640` | 추론 이미지 크기 |
+| `SAR_IMGSZ` | `960` | 추론 이미지 크기 |
 | `SAR_CLASSES` | `0` | 탐지할 클래스 (쉼표 구분, 0 = 사람) |
 | `SAR_SOURCE` | `unity` | `unity` / `unity:포트`, 영상 경로, 웹캠 번호, RTSP URL |
 | `SAR_CAPTURE_COOLDOWN_SEC` | `3.0` | 스냅샷 저장 최소 간격(초) |

@@ -42,6 +42,19 @@ class Detection:
         return max(0, self.x2 - self.x1) * max(0, self.y2 - self.y1)
 
 
+def enhance_low_light(frame: np.ndarray, dark_threshold: float = 90.0) -> np.ndarray:
+    """어두운 영상이면 CLAHE로 밝기 대비를 높인다 (밝으면 그대로).
+
+    밝기(L 채널) 평균이 dark_threshold보다 낮을 때만 적용한다. 그림자 속·실내의 사람이 잘 보이게 하는 용도.
+    """
+    lab = cv2.cvtColor(frame, cv2.COLOR_BGR2LAB)
+    l, a, b = cv2.split(lab)
+    if float(l.mean()) >= dark_threshold:
+        return frame
+    clahe = cv2.createCLAHE(clipLimit=2.5, tileGridSize=(8, 8))
+    return cv2.cvtColor(cv2.merge((clahe.apply(l), a, b)), cv2.COLOR_LAB2BGR)
+
+
 class Detector:
     def __init__(self, settings: Settings | None = None):
         from ultralytics import YOLO  # 무거운 import라 생성 시점에
@@ -67,6 +80,8 @@ class Detector:
         """BGR 프레임(H, W, 3)에서 객체를 탐지한다."""
         s = self.settings
         t0 = time.perf_counter()
+        if s.low_light_enhance:
+            frame = enhance_low_light(frame)
         result = self.model.predict(
             frame,
             imgsz=s.imgsz,

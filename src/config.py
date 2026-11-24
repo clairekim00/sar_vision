@@ -36,10 +36,11 @@ class Settings:
     # 모델
     model: str = "yolo11n.pt"          # models/ 안의 파일명 또는 경로. 없으면 ultralytics가 자동 다운로드
     device: str = "auto"                # "auto" | "cpu" | "cuda" | "cuda:0" ...
-    imgsz: int = 640
-    conf: float = 0.40                  # 신뢰도 임계값
+    imgsz: int = 960                   # 960: 멀리 있는 작은 사람 탐지가 640보다 좋음 (비교 2026-11-24)
+    conf: float = 0.15                  # 탐지 전송 임계값. Unity: 0.15~ 의심 지점(가까이 가서 확인), 0.35~ 탐지(가까우면 0.25~), 4번 이상이면 확정
     iou: float = 0.50                   # NMS IoU 임계값
     classes: list[int] = field(default_factory=lambda: [PERSON_CLASS_ID])
+    low_light_enhance: bool = True      # 어두운 영상은 CLAHE로 대비를 높여서 탐지
 
     # 입력
     source: str = "unity"               # "unity"/"unity:포트", 영상 파일 경로, 웹캠 번호, rtsp:// URL
