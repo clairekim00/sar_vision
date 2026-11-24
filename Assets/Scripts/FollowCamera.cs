@@ -1,4 +1,4 @@
-// 화면용 메인 카메라: 드론을 뒤에서 따라가는 3인칭 시점 / 드론 카메라 시점 (V로 전환).
+// 화면용 메인 카메라: 로봇을 뒤에서 따라가는 3인칭 시점 / 로봇 센서 카메라 시점 (V로 전환).
 
 using UnityEngine;
 using UnityEngine.InputSystem;
@@ -6,12 +6,12 @@ using UnityEngine.InputSystem;
 [RequireComponent(typeof(Camera))]
 public class FollowCamera : MonoBehaviour
 {
-    public Transform target;          // 드론
-    public Camera droneCamera;        // 드론 짐벌 카메라
-    public bool droneView = false;
+    public Transform target;          // 로봇
+    public Camera povCamera;          // 로봇 센서 카메라
+    public bool povView = false;
 
-    public float distance = 9f;
-    public float height = 4f;
+    public float distance = 5f;
+    public float height = 2.2f;
     public float smooth = 4f;
 
     Camera _cam;
@@ -21,25 +21,18 @@ public class FollowCamera : MonoBehaviour
     {
         _cam = GetComponent<Camera>();
         _defaultFov = _cam.fieldOfView;
-        if (target != null) SnapBehind();
-    }
-
-    void SnapBehind()
-    {
-        transform.position = target.position - target.forward * distance + Vector3.up * height;
-        transform.LookAt(target.position + target.forward * 4f);
     }
 
     void LateUpdate()
     {
         if (target == null) return;
         var kb = Keyboard.current;
-        if (kb != null && kb.vKey.wasPressedThisFrame) droneView = !droneView;
+        if (kb != null && kb.vKey.wasPressedThisFrame) povView = !povView;
 
-        if (droneView && droneCamera != null)
+        if (povView && povCamera != null)
         {
-            transform.SetPositionAndRotation(droneCamera.transform.position, droneCamera.transform.rotation);
-            _cam.fieldOfView = droneCamera.fieldOfView;
+            transform.SetPositionAndRotation(povCamera.transform.position, povCamera.transform.rotation);
+            _cam.fieldOfView = povCamera.fieldOfView;
             return;
         }
 
@@ -48,7 +41,7 @@ public class FollowCamera : MonoBehaviour
         Vector3 desired = target.position - fwd * distance + Vector3.up * height;
         float t = 1f - Mathf.Exp(-smooth * Time.deltaTime);
         transform.position = Vector3.Lerp(transform.position, desired, t);
-        Quaternion look = Quaternion.LookRotation(target.position + fwd * 4f - transform.position);
+        Quaternion look = Quaternion.LookRotation(target.position + fwd * 3f + Vector3.up * 0.6f - transform.position);
         transform.rotation = Quaternion.Slerp(transform.rotation, look, t);
     }
 }
