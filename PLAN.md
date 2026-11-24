@@ -11,6 +11,11 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
 - Python 3.12 (`.venv`)
 - 주요 패키지: ultralytics, torch (CUDA), opencv-python, PySide6, pandas, polars
 
+## 저장소 (GitHub, 비공개)
+
+- Python: https://github.com/clairekim00/sar_vision (`~/sar_vision`)
+- Unity: https://github.com/clairekim00/SARVisionSim (`C:\sar_vision unity\SARVisionSim`)
+
 ## 폴더 구조
 
 | 경로 | 용도 |
@@ -50,15 +55,25 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
 
 - [x] **U1. Unity 프로젝트 생성**: Unity 6 (6000.6.5f1) + URP, Input System 사용 (2026-11-24)
   - 위치: `C:\sar_vision unity\SARVisionSim` (WSL에서는 `/mnt/c/sar_vision unity/SARVisionSim`)
-  - 스크립트: `Assets/Scripts/FrameStreamer.cs`(화면 전송), `FlyCamera.cs`(드론 조작),
-    `Editor/SarSceneSetup.cs`(메뉴 SAR > Setup Test Scene)
+  - 스크립트: `FrameStreamer.cs`(화면 전송), `RobotController.cs`(로봇 주행·헤드 스캔), `RobotEyes.cs`(눈 애니메이션),
+    `FollowCamera.cs`(추적 시점), `FireFlicker.cs`, `Editor/SarCityBuilder.cs`(메뉴 SAR > Build Disaster City),
+    `Editor/SarHumanBuilder.cs`(조난자), `Editor/SarRobotBuilder.cs`(로봇), `Editor/SarVictimViews.cs`(검증 이미지),
+    `Editor/SarBridge.cs`(WSL에서 에디터 조작)
+  - 생성물(`Assets/SARGenerated`, `SARCity.unity`)은 git 제외 → 메뉴로 다시 생성
+  - SarBridge: 프로젝트의 `SARBridge/cmd.txt`에 `menu SAR/Build World`, `play`, `stop`, `refresh` 등을 쓰면 실행,
+    결과는 `SARBridge/console.log`, `bridge.log`, `state.txt`
   - 같은 폴더의 `My project`는 실수로 생긴 빈 프로젝트로 보임 (사용 안 함)
-  - Unity Hub·에디터는 Windows에 설치, 프로젝트 폴더는 `\\wsl$\Ubuntu\home\claire\sar_vision\unity`
-    (WSL 경로가 느리면 Windows 드라이브에 두고 경로만 기록)
   - 2026-11-24 결정: Ubuntu 듀얼부팅 대신 Windows Unity + WSL Python
-- [ ] **U2. 맵 제작**: 산악·숲 지형, 조난자(서 있음/쓰러짐/일부 가려짐) 배치, 시간대·날씨 변화
-- [ ] **U3. 드론 카메라**: 키보드 조작 + 웨이포인트 자동 비행, 고도·화각 조절
-- [ ] **U4. 프레임 스트리밍**: Unity 카메라 → TCP(JPEG) → `video_source.py`의 `UnitySource`
+- [x] **U2. 맵 제작** (코드 생성, 2026-11-24): 재난 도시 (참고 이미지: 붕괴 도시 + 궤도형 구조 로봇)
+  - 3x3 블록 붕괴 건물·잔해 더미, 불탄 차, 화재·연기, 먼지 낀 하늘
+  - 조난자 26명: 잔해에 깔림 / 벽에 기대 앉음 / 쓰러짐 / 웅크림 / 서 있음 / 손 흔듦
+  - 숲·드론 버전은 이 버전으로 대체
+- [x] **U3. 로봇**: 궤도형 차체 + 적십자, 눈 달린 팬·틸트 헤드(눈동자 이동·깜빡임, `SetDetected`로 빨간 눈),
+  탐조등, 도로 자동 순찰 + 헤드 좌우 스캔, 수동 조작(P/WASD/C/F/V)
+  - 검증 결과 (YOLO11n 기본 모델, conf 0.25, 조난자 시점 이미지 52장):
+    서 있음·앉음은 6 m에서 대부분 탐지(0.6~0.85), **쓰러짐·웅크림은 거의 탐지 못 함**
+    → U5 합성 데이터 + U6 파인튜닝이 필요한 근거
+- [x] **U4. 프레임 스트리밍** (2026-11-24, 1280x720 약 19 fps): Unity 카메라 → TCP(JPEG) → `video_source.py`의 `UnitySource`
   - Python(WSL)이 서버로 포트를 열고, Unity(Windows)가 `localhost:포트`로 접속
     (WSL2 기본 설정에서 Windows의 localhost가 WSL로 전달되므로 IP 설정·방화벽 작업 불필요)
 - [ ] **U5. 합성 데이터 생성**: 사람 위치로 YOLO 라벨 자동 생성 → `data/images`, `data/labels`
