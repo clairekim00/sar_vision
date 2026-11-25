@@ -109,9 +109,9 @@ class Pipeline:
                     ms_report += self.detector.last_inference_ms
                     now = time.perf_counter()
                     if now - t_report >= 10:
-                        log.info("처리 %.1f fps, 추론 평균 %.1f ms, 누적 프레임 %d / 사람 탐지 %d / 생존자 %d",
+                        log.info("처리 %.1f fps, 추론 평균 %.1f ms, 누적 프레임 %d / 사람 탐지 %d / 생존자 %d / 구조대원 제외 %d",
                                  n_report / (now - t_report), ms_report / max(n_report, 1),
-                                 self.stats["frames"], self.stats["frames_with_person"], self.stats["survivors"])
+                                 self.stats["frames"], self.stats["frames_with_person"], self.stats["survivors"], self.detector.rescuers_ignored)
                         t_report, n_report, ms_report = now, 0, 0.0
             except KeyboardInterrupt:
                 log.info("사용자 종료")

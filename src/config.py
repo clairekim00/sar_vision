@@ -41,6 +41,8 @@ class Settings:
     iou: float = 0.50                   # NMS IoU 임계값
     classes: list[int] = field(default_factory=lambda: [PERSON_CLASS_ID])
     low_light_enhance: bool = True      # 어두운 영상은 CLAHE로 대비를 높여서 탐지
+    ignore_rescuers: bool = True        # 상·하의 모두 주황 구조복이면 구조대원으로 보고 탐지에서 뺌
+    rescuer_orange_ratio: float = 0.20  # 박스 위·아래 절반 각각에서 주황 픽셀이 이 비율 이상이면 구조대원 (구조대원 0.28~0.36, 조난자 ~0)
 
     # 입력
     source: str = "unity"               # "unity"/"unity:포트", 영상 파일 경로, 웹캠 번호, rtsp:// URL
