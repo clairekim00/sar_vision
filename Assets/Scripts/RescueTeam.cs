@@ -1,7 +1,8 @@
 // 구조대: 생존자 위치를 받으면 구조 기지에서 구급차를 출동시켜 도로를 따라 이동한다.
 //
-//   RescueDispatcher : 출동 명령 → 도로망 경로 계산 → 구급차 생성
-//   RescueVehicle    : 경로 주행, 경광등 점멸, 도착 시 구조대원 하차
+//   RescueDispatcher : 출동 명령 → 도로망 경로 계산 → 구급차 생성 (RescueDispatcher.cs)
+//   RescueVehicle    : 경로 주행, 경광등 점멸, 도착 시 구조대원 하차 (RescueVehicle.cs)
+//   MonoBehaviour는 파일 이름과 클래스 이름이 같아야 씬에 저장되므로 파일을 나눈다.
 //   AmbulanceFactory : 구급차·구조대원 모델 생성 (에디터/런타임 공용)
 
 using System;
@@ -99,7 +100,10 @@ public static class AmbulanceFactory
         return root;
     }
 
-    /// <summary>주황 구조복 구조대원 (서 있는 자세, 원점 = 발).</summary>
+    /// <summary>
+    /// 주황 구조복 구조대원 (서 있는 자세, 원점 = 발, 정면 = +z).
+    /// 걷기 애니메이션용 관절: HipL/HipR(엉덩이), ShoulderL/ShoulderR(어깨) — 조난자 모델과 같은 이름.
+    /// </summary>
     public static GameObject Rescuer(Transform parent)
     {
         var suit = Mat(new Color(0.95f, 0.45f, 0.05f), 0.3f);
@@ -111,227 +115,75 @@ public static class AmbulanceFactory
         var root = new GameObject("Rescuer");
         if (parent != null) root.transform.SetParent(parent, false);
         var t = root.transform;
-        GameObject P(PrimitiveType type, Vector3 pos, Vector3 scale, Material m)
+
+        for (int s = -1; s <= 1; s += 2)
         {
-            var g = GameObject.CreatePrimitive(type);
-            UnityEngine.Object.DestroyImmediate(g.GetComponent<Collider>());
-            g.transform.SetParent(t, false);
-            g.transform.localPosition = pos;
-            g.transform.localScale = scale;
-            g.GetComponent<Renderer>().sharedMaterial = m;
-            return g;
+            var hip = Joint(s > 0 ? "HipR" : "HipL", t, new Vector3(0.1f * s, 0.9f, 0));
+            Prim(PrimitiveType.Capsule, hip, new Vector3(0, -0.45f, 0), new Vector3(0.16f, 0.45f, 0.16f), suit);
+            Prim(PrimitiveType.Cube, hip, new Vector3(0, -0.86f, 0.04f), new Vector3(0.13f, 0.08f, 0.26f), dark);
+            var sh = Joint(s > 0 ? "ShoulderR" : "ShoulderL", t, new Vector3(0.26f * s, 1.45f, 0));
+            Prim(PrimitiveType.Capsule, sh, new Vector3(0, -0.3f, 0), new Vector3(0.11f, 0.32f, 0.11f), suit);
+            Prim(PrimitiveType.Sphere, sh, new Vector3(0, -0.6f, 0), new Vector3(0.09f, 0.1f, 0.09f), dark);   // 장갑
         }
-        P(PrimitiveType.Capsule, new Vector3(0.1f, 0.45f, 0), new Vector3(0.16f, 0.45f, 0.16f), suit);
-        P(PrimitiveType.Capsule, new Vector3(-0.1f, 0.45f, 0), new Vector3(0.16f, 0.45f, 0.16f), suit);
-        P(PrimitiveType.Capsule, new Vector3(0, 1.22f, 0), new Vector3(0.4f, 0.35f, 0.25f), suit);
-        P(PrimitiveType.Cube, new Vector3(0, 1.2f, 0.0f), new Vector3(0.41f, 0.06f, 0.26f), reflect);
-        P(PrimitiveType.Capsule, new Vector3(0.26f, 1.15f, 0), new Vector3(0.11f, 0.32f, 0.11f), suit);
-        P(PrimitiveType.Capsule, new Vector3(-0.26f, 1.15f, 0), new Vector3(0.11f, 0.32f, 0.11f), suit);
-        P(PrimitiveType.Sphere, new Vector3(0, 1.68f, 0), new Vector3(0.2f, 0.23f, 0.21f), skin);
-        P(PrimitiveType.Sphere, new Vector3(0, 1.75f, 0), new Vector3(0.25f, 0.18f, 0.27f), helmet);
-        P(PrimitiveType.Cube, new Vector3(0, 0.04f, 0.04f), new Vector3(0.3f, 0.08f, 0.26f), dark);
+        Prim(PrimitiveType.Capsule, t, new Vector3(0, 1.22f, 0), new Vector3(0.4f, 0.35f, 0.25f), suit);
+        Prim(PrimitiveType.Cube, t, new Vector3(0, 1.2f, 0.0f), new Vector3(0.41f, 0.06f, 0.26f), reflect);
+        Prim(PrimitiveType.Sphere, t, new Vector3(0, 1.68f, 0), new Vector3(0.2f, 0.23f, 0.21f), skin);
+        Prim(PrimitiveType.Sphere, t, new Vector3(0, 1.75f, 0), new Vector3(0.25f, 0.18f, 0.27f), helmet);
         return root;
     }
-}
 
-public class RescueVehicle : MonoBehaviour
-{
-    public static readonly List<RescueVehicle> All = new List<RescueVehicle>();
-    /// <summary>현장에 내린 구조대원 (위치를 알고 있으므로 생존자 탐지에서 제외).</summary>
-    public static readonly List<Transform> Rescuers = new List<Transform>();
-
-    public float speed = 9f;
-    public float lane = 2.4f;               // 도로 중심선에서 오른쪽으로 비켜 주행 (로봇은 중심선)
-    public float safeDistance = 8f;         // 앞에 로봇이 있으면 멈추는 거리
-    public bool Waiting { get; private set; }
-    public List<Vector3> path = new List<Vector3>();
-    public Vector3 victim;
-    public Action onArrived;
-
-    public bool Arrived { get; private set; }
-    public float RemainingDistance
+    /// <summary>
+    /// 들것. 원점 = 들것 바닥 판 중앙 (높이는 들고 있는 쪽이 정함), 길이 방향 = z.
+    /// patient: 담요를 덮은 환자 (처음에는 꺼 두고 조난자를 옮길 때 켠다).
+    /// </summary>
+    public static GameObject Stretcher(Transform parent, out GameObject patient)
     {
-        get
+        var frame = Mat(new Color(0.75f, 0.75f, 0.78f), 0.7f);
+        var bed = Mat(new Color(0.95f, 0.45f, 0.05f), 0.3f);
+        var blanket = Mat(new Color(0.2f, 0.35f, 0.7f), 0.2f);
+        var skin = Mat(new Color(0.85f, 0.65f, 0.5f), 0.3f);
+        var hair = Mat(new Color(0.12f, 0.09f, 0.06f), 0.3f);
+
+        var root = new GameObject("Stretcher");
+        if (parent != null) root.transform.SetParent(parent, false);
+        var t = root.transform;
+        for (int s = -1; s <= 1; s += 2)
         {
-            if (Arrived || path.Count == 0) return 0f;
-            float d = Vector3.Distance(transform.position, path[_i]);
-            for (int k = _i; k < path.Count - 1; k++) d += Vector3.Distance(path[k], path[k + 1]);
-            return d;
+            var pole = Prim(PrimitiveType.Cylinder, t, new Vector3(0.27f * s, 0, 0), new Vector3(0.05f, 1.25f, 0.05f), frame);
+            pole.transform.localRotation = Quaternion.Euler(90, 0, 0);
         }
+        Prim(PrimitiveType.Cube, t, new Vector3(0, 0, 0), new Vector3(0.54f, 0.03f, 1.9f), bed);
+
+        patient = new GameObject("Patient");
+        var pt = patient.transform;
+        pt.SetParent(t, false);
+        Prim(PrimitiveType.Cube, pt, new Vector3(0, 0.1f, -0.2f), new Vector3(0.48f, 0.17f, 1.45f), blanket);
+        Prim(PrimitiveType.Sphere, pt, new Vector3(0, 0.12f, 0.75f), new Vector3(0.2f, 0.2f, 0.24f), skin);
+        Prim(PrimitiveType.Sphere, pt, new Vector3(0, 0.12f, 0.79f), new Vector3(0.21f, 0.21f, 0.2f), hair);
+        var col = patient.AddComponent<BoxCollider>();
+        col.center = new Vector3(0, 0.12f, 0);
+        col.size = new Vector3(0.5f, 0.25f, 1.9f);
+        patient.layer = SurvivorTracker.VictimLayer;
+        patient.SetActive(false);
+        return root;
     }
 
-    public Light[] lights;
-    public Renderer[] beacons;
-
-    int _i;
-    float _speedNow;
-    Vector3 _start;
-    MaterialPropertyBlock _mpb;
-    RobotController _robot;
-
-    void OnEnable() => All.Add(this);
-    void OnDisable() => All.Remove(this);
-
-    void Start()
+    static Transform Joint(string name, Transform parent, Vector3 pos)
     {
-        _mpb = new MaterialPropertyBlock();
-        _start = transform.position;
-        _robot = FindFirstObjectByType<RobotController>();
+        var j = new GameObject(name).transform;
+        j.SetParent(parent, false);
+        j.localPosition = pos;
+        return j;
     }
 
-    Vector3 LaneTarget(int i)
+    static GameObject Prim(PrimitiveType type, Transform parent, Vector3 pos, Vector3 scale, Material m)
     {
-        if (i == path.Count - 1) return path[i];                 // 정차 지점은 그대로
-        Vector3 from = i > 0 ? path[i - 1] : _start;
-        Vector3 dir = Vector3.ProjectOnPlane(path[i] - from, Vector3.up);
-        if (dir.sqrMagnitude < 0.01f) return path[i];
-        return path[i] + Vector3.Cross(Vector3.up, dir.normalized) * lane;
-    }
-
-    bool RobotAhead()
-    {
-        if (_robot == null) return false;
-        Vector3 to = _robot.transform.position - transform.position;
-        to.y = 0;
-        if (to.magnitude > safeDistance) return false;
-        float ahead = Vector3.Dot(transform.forward, to);
-        float side = Mathf.Abs(Vector3.Dot(transform.right, to));
-        return ahead > 0f && side < 2.2f;                        // 진행 방향 앞, 차폭+여유 안쪽
-    }
-
-    void Update()
-    {
-        // 경광등 점멸 (빨강/파랑 교대)
-        bool phase = Mathf.Repeat(Time.time * 3f, 1f) < 0.5f;
-        for (int k = 0; k < 2 && lights != null; k++)
-        {
-            bool on = (k == 0) == phase;
-            if (lights[k] != null) lights[k].enabled = on;
-            if (beacons != null && beacons[k] != null)
-            {
-                beacons[k].GetPropertyBlock(_mpb);
-                var c = k == 0 ? new Color(2.5f, 0.1f, 0.1f) : new Color(0.1f, 0.4f, 2.5f);
-                _mpb.SetColor("_EmissionColor", on ? c * 2f : c * 0.05f);
-                beacons[k].SetPropertyBlock(_mpb);
-            }
-        }
-
-        if (Arrived || path.Count == 0) return;
-
-        Vector3 target = LaneTarget(_i);
-        Vector3 to = target - transform.position;
-        to.y = 0;
-        bool last = _i == path.Count - 1;
-        float brake = last ? Mathf.Clamp01(to.magnitude / 8f) : 1f;
-        bool wasWaiting = Waiting;
-        Waiting = RobotAhead();
-        if (Waiting && !wasWaiting) Debug.Log($"[SAR] {name}: 앞에 로봇이 있어 정지");
-        float wantSpeed = Waiting ? 0f : speed * Mathf.Max(brake, 0.15f);
-        _speedNow = Mathf.MoveTowards(_speedNow, wantSpeed, (Waiting ? 14f : 6f) * Time.deltaTime);
-        if (Waiting && _speedNow < 0.05f) return;
-
-        if (to.magnitude < (last ? 0.6f : 1.5f))
-        {
-            if (last) { Arrive(); return; }
-            _i++;
-            return;
-        }
-        var want = Quaternion.LookRotation(to.normalized, Vector3.up);
-        transform.rotation = Quaternion.RotateTowards(transform.rotation, want, 140f * Time.deltaTime);
-        float align = Mathf.Clamp01(1f - Quaternion.Angle(transform.rotation, want) / 60f);
-        transform.position += transform.forward * _speedNow * Mathf.Max(align, 0.2f) * Time.deltaTime;
-    }
-
-    void Arrive()
-    {
-        Arrived = true;
-        // 구조대원 2명 하차 → 생존자 옆으로
-        for (int k = 0; k < 2; k++)
-        {
-            var r = AmbulanceFactory.Rescuer(null);
-            Vector3 side = Vector3.Cross(Vector3.up, (victim - transform.position).normalized);
-            Vector3 p = Vector3.Lerp(transform.position, victim, 0.8f) + side * (k == 0 ? 0.8f : -0.8f);
-            p.y = GroundY(p);
-            r.transform.position = p;
-            r.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(victim - p, Vector3.up).normalized + Vector3.forward * 1e-4f);
-            r.name = $"Rescuer_{name}_{k}";
-            Rescuers.Add(r.transform);
-        }
-        onArrived?.Invoke();
-    }
-
-    static float GroundY(Vector3 p) =>
-        Physics.Raycast(p + Vector3.up * 20f, Vector3.down, out var hit, 40f, ~(1 << SurvivorTracker.VictimLayer)) ? hit.point.y : 0f;
-}
-
-public class RescueDispatcher : MonoBehaviour
-{
-    [Tooltip("도로 중심선 좌표 (가로·세로 공통)")]
-    public float[] streetLines = { -87f, -29f, 29f, 87f };
-    public Transform baseSpot;               // 구조 기지 출발점
-    public float speed = 9f;
-
-    public readonly List<RescueVehicle> Vehicles = new List<RescueVehicle>();
-
-    public RescueVehicle Dispatch(Vector3 victim, int survivorId, Action onArrived)
-    {
-        var path = Route(victim);
-        var amb = AmbulanceFactory.Ambulance(null, out var lights, out var beacons);
-        amb.name = $"Ambulance_{survivorId}";
-        Vector3 start = baseSpot != null ? baseSpot.position : new Vector3(streetLines[0], 0, streetLines[0] - 45f);
-        amb.transform.position = start;
-        if (path.Count > 0)
-            amb.transform.rotation = Quaternion.LookRotation(Vector3.ProjectOnPlane(path[0] - start, Vector3.up).normalized + Vector3.forward * 1e-4f);
-
-        var v = amb.AddComponent<RescueVehicle>();
-        v.speed = speed;
-        v.path = path;
-        v.victim = victim;
-        v.lights = lights;
-        v.beacons = beacons;
-        v.onArrived = onArrived;
-        Vehicles.Add(v);
-        return v;
-    }
-
-    float Nearest(float v)
-    {
-        float best = streetLines[0];
-        foreach (var c in streetLines) if (Mathf.Abs(c - v) < Mathf.Abs(best - v)) best = c;
-        return best;
-    }
-
-    /// <summary>기지 → 도시 진입 교차로 → (도로망 따라) → 생존자와 가장 가까운 도로 지점.</summary>
-    public List<Vector3> Route(Vector3 victim)
-    {
-        var pts = new List<Vector3>();
-        float c0 = streetLines[0];
-        Vector3 entry = new Vector3(c0, 0, c0);
-        pts.Add(entry);
-
-        // 생존자에 가장 가까운 도로 중심선 위의 정차 지점 (중심선에서 생존자 쪽으로 3 m)
-        float nx = Nearest(victim.x), nz = Nearest(victim.z);
-        bool onVertical = Mathf.Abs(victim.x - nx) <= Mathf.Abs(victim.z - nz);
-        Vector3 stop, junction;
-        if (onVertical)
-        {
-            float lane = Mathf.Clamp(victim.x - nx, -3f, 3f);
-            stop = new Vector3(nx + lane, 0, victim.z);
-            junction = new Vector3(nx, 0, Nearest(victim.z));
-        }
-        else
-        {
-            float lane = Mathf.Clamp(victim.z - nz, -3f, 3f);
-            stop = new Vector3(victim.x, 0, nz + lane);
-            junction = new Vector3(Nearest(victim.x), 0, nz);
-        }
-
-        // 진입 교차로 → junction : 가로(z = entry.z) 먼저, 그다음 세로(x = junction.x)
-        if (!Mathf.Approximately(entry.x, junction.x)) pts.Add(new Vector3(junction.x, 0, entry.z));
-        if (!Mathf.Approximately(entry.z, junction.z)) pts.Add(new Vector3(junction.x, 0, junction.z));
-        // junction → 정차 지점 (같은 도로 위)
-        pts.Add(onVertical ? new Vector3(junction.x, 0, stop.z) : new Vector3(stop.x, 0, junction.z));
-        pts.Add(stop);
-        return pts;
+        var g = GameObject.CreatePrimitive(type);
+        UnityEngine.Object.DestroyImmediate(g.GetComponent<Collider>());
+        g.transform.SetParent(parent, false);
+        g.transform.localPosition = pos;
+        g.transform.localScale = scale;
+        g.GetComponent<Renderer>().sharedMaterial = m;
+        return g;
     }
 }

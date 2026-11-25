@@ -104,6 +104,58 @@ public class NavGrid
         return _dist;
     }
 
+    /// <summary>
+    /// from → to 근처(반경 r칸 안에서 to에 가장 가까운 도달 가능 칸)까지 경로 (월드 좌표, 구조대원용).
+    /// 로봇의 Flood 결과를 덮어쓰지 않도록 배열을 따로 쓴다.
+    /// </summary>
+    public List<Vector3> FindPath(Vector3 from, Vector3 to, int r)
+    {
+        var path = new List<Vector3>();
+        var s = CellOf(from);
+        if (!NearestFree(s, 6, out s)) return path;
+
+        int n = w * h;
+        var dist = new int[n];
+        var parent = new int[n];
+        for (int i = 0; i < n; i++) { dist[i] = -1; parent[i] = -1; }
+        var q = new Queue<int>();
+        int si = s.x + s.y * w;
+        dist[si] = 0;
+        q.Enqueue(si);
+        while (q.Count > 0)
+        {
+            int cur = q.Dequeue();
+            int cx = cur % w, cz = cur / w;
+            for (int k = 0; k < 8; k++)
+            {
+                int nx = cx + DX[k], nz = cz + DZ[k];
+                if (!Free(nx, nz)) continue;
+                if (k >= 4 && (!Free(cx + DX[k], cz) || !Free(cx, cz + DZ[k]))) continue;
+                int ni = nx + nz * w;
+                if (dist[ni] >= 0) continue;
+                dist[ni] = dist[cur] + 1;
+                parent[ni] = cur;
+                q.Enqueue(ni);
+            }
+        }
+
+        var tc = CellOf(to);
+        var flatTo = new Vector3(to.x, 0, to.z);
+        int best = -1;
+        float bestD = float.MaxValue;
+        for (int dz = -r; dz <= r; dz++)
+        for (int dx = -r; dx <= r; dx++)
+        {
+            int x = tc.x + dx, z = tc.y + dz;
+            if (!In(x, z) || dist[x + z * w] < 0) continue;
+            float d = (Center(x, z) - flatTo).magnitude;
+            if (d < bestD) { bestD = d; best = x + z * w; }
+        }
+        for (int i = best; i >= 0; i = parent[i]) path.Add(Center(i % w, i / w));
+        path.Reverse();
+        return path;
+    }
+
     /// <summary>직전 Flood의 시작점에서 goal까지 경로 (월드 좌표).</summary>
     public List<Vector3> PathTo(Vector2Int goal)
     {

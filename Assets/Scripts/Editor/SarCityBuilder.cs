@@ -21,6 +21,16 @@ public static class SarCityBuilder
     const float Block = 44f;      // 블록 한 변
     const float Street = 14f;     // 도로 폭
     const float Pitch = Block + Street;
+    const int Blocks = 2;         // 도시 크기: Blocks x Blocks 블록 (2026-11-25: 3 → 2, 맵 축소)
+    const float Half = Blocks * 0.5f;            // 중심에서 바깥 도로까지 = Half * Pitch
+    static float Line(int i) => (i - Half) * Pitch;   // i번째 도로 중심선 (0..Blocks)
+    static float[] Lines()
+    {
+        var a = new float[Blocks + 1];
+        for (int i = 0; i <= Blocks; i++) a[i] = Line(i);
+        return a;
+    }
+    static float RoadSpan => Pitch * Half - 17f;  // 길 위 조난자를 놓는 범위 (바깥 도로 끝 제외)
     const float FloorH = 3.2f;
 
     // 재질
@@ -77,7 +87,7 @@ public static class SarCityBuilder
             BuildVictims(lots);
 
             Progress("로봇", 0.9f);
-            var robot = SarRobotBuilder.Build(new Vector3(-Pitch * 1.5f, 0, -Pitch * 1.5f), StreetLoop());
+            var robot = SarRobotBuilder.Build(new Vector3(-Pitch * Half, 0, -Pitch * Half), StreetLoop());
 
             Progress("구조 기지", 0.95f);
             BuildRescueSystem(robot);
@@ -211,14 +221,14 @@ public static class SarCityBuilder
     static void BuildGround()
     {
         var root = new GameObject("Ground").transform;
-        float size = Pitch * 3 + Street + 120f;
+        float size = Pitch * Blocks + Street + 120f;
         Box(root, new Vector3(0, -0.5f, 0), new Vector3(size, 1f, size), _dust, "Base", collider: true);
 
-        // 도로 (가로·세로 4줄씩)
-        for (int i = 0; i < 4; i++)
+        // 도로 (가로·세로 Blocks+1줄씩)
+        for (int i = 0; i <= Blocks; i++)
         {
-            float c = (i - 1.5f) * Pitch;
-            float len = Pitch * 3 + Street;
+            float c = Line(i);
+            float len = Pitch * Blocks + Street;
             Box(root, new Vector3(c, 0.005f, 0), new Vector3(Street, 0.01f, len), _asphalt, $"RoadNS{i}");
             Box(root, new Vector3(0, 0.006f, c), new Vector3(len, 0.01f, Street), _asphalt, $"RoadEW{i}");
         }
@@ -239,10 +249,10 @@ public static class SarCityBuilder
         var lots = new List<Lot>();
         var root = new GameObject("City").transform;
 
-        for (int bx = 0; bx < 3; bx++)
-        for (int bz = 0; bz < 3; bz++)
+        for (int bx = 0; bx < Blocks; bx++)
+        for (int bz = 0; bz < Blocks; bz++)
         {
-            var bc = new Vector3((bx - 1) * Pitch, 0, (bz - 1) * Pitch);
+            var bc = new Vector3((bx - (Blocks - 1) * 0.5f) * Pitch, 0, (bz - (Blocks - 1) * 0.5f) * Pitch);
             for (int lx = 0; lx < 2; lx++)
             for (int lz = 0; lz < 2; lz++)
             {
@@ -285,14 +295,14 @@ public static class SarCityBuilder
     static void BuildOuterRuins()
     {
         var root = new GameObject("OuterRuins").transform;
-        float inner = Pitch * 1.5f + Street / 2f + 14f;
+        float inner = Pitch * Half + Street / 2f + 14f;
         for (float a = 0; a < 360f; a += Rand(9f, 14f))
         {
             float r = inner + Rand(4f, 30f);
             var c = new Vector3(Mathf.Cos(a * Mathf.Deg2Rad) * r, 0, Mathf.Sin(a * Mathf.Deg2Rad) * r);
             // 도로 끝(진입로) 앞은 비워 둔다
             bool road = false;
-            foreach (float l in new[] { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch })
+            foreach (float l in Lines())
                 if (Mathf.Abs(c.x - l) < 12f || Mathf.Abs(c.z - l) < 12f) road = true;
             if (road) continue;
             if (Chance(0.3f)) BuildRubblePile(root, c, Rand(5f, 9f), Rand(2f, 5f), Rng.Next(30, 60));
@@ -442,11 +452,11 @@ public static class SarCityBuilder
     static void BuildStreetDebris()
     {
         var root = new GameObject("StreetDebris").transform;
-        float len = Pitch * 1.5f + Street / 2;
+        float len = Pitch * Half + Street / 2;
         for (int i = 0; i < 450; i++)
         {
-            int line = Rng.Next(4);
-            float c = (line - 1.5f) * Pitch;
+            int line = Rng.Next(Blocks + 1);
+            float c = Line(line);
             float along = Rand(-len, len);
             float off = (Chance(0.5f) ? 1 : -1) * Rand(3.2f, Street / 2);   // 가운데 주행로는 비워 둠
             bool ns = Chance(0.5f);
@@ -460,8 +470,8 @@ public static class SarCityBuilder
         // 주행로 위 낮은 잔해 (로봇이 밟고 넘어가며 차체가 기울어짐)
         for (int i = 0; i < 160; i++)
         {
-            int line = Rng.Next(4);
-            float c = (line - 1.5f) * Pitch;
+            int line = Rng.Next(Blocks + 1);
+            float c = Line(line);
             float along = Rand(-len, len);
             float off = Rand(-1.2f, 1.2f);
             bool ns = Chance(0.5f);
@@ -475,8 +485,8 @@ public static class SarCityBuilder
         // 쓰러진 전봇대
         for (int i = 0; i < 6; i++)
         {
-            int line = Rng.Next(4);
-            float c = (line - 1.5f) * Pitch + (Chance(0.5f) ? 1 : -1) * Rand(4.5f, 6f);
+            int line = Rng.Next(Blocks + 1);
+            float c = Line(line) + (Chance(0.5f) ? 1 : -1) * Rand(4.5f, 6f);
             var pos = new Vector3(c, 0.2f, Rand(-80, 80));
             var pole = Part(PrimitiveType.Cylinder, root, pos, new Vector3(0.3f, 4f, 0.3f), _concreteDark, "FallenPole");
             pole.transform.rotation = Quaternion.Euler(90, Rand(-20, 20), 0);
@@ -489,8 +499,8 @@ public static class SarCityBuilder
         var root = new GameObject("Cars").transform;
         for (int i = 0; i < 10; i++)
         {
-            int line = Rng.Next(4);
-            float c = (line - 1.5f) * Pitch + (Chance(0.5f) ? 1 : -1) * Rand(4.9f, 5.8f);
+            int line = Rng.Next(Blocks + 1);
+            float c = Line(line) + (Chance(0.5f) ? 1 : -1) * Rand(4.9f, 5.8f);
             bool ns = Chance(0.5f);
             float along = Rand(-75, 75);
             var pos = ns ? new Vector3(c, 0, along) : new Vector3(along, 0, c);
@@ -778,9 +788,9 @@ public static class SarCityBuilder
         // 길 위에 쓰러진 사람
         for (int i = 0; i < 4; i++)
         {
-            int line = Rng.Next(4);
-            float c = (line - 1.5f) * Pitch + (Chance(0.5f) ? 1 : -1) * Rand(3.5f, 5.5f);
-            var pos = Chance(0.5f) ? new Vector3(c, 0, Rand(-70, 70)) : new Vector3(Rand(-70, 70), 0, c);
+            int line = Rng.Next(Blocks + 1);
+            float c = Line(line) + (Chance(0.5f) ? 1 : -1) * Rand(3.5f, 5.5f);
+            var pos = Chance(0.5f) ? new Vector3(c, 0, Rand(-RoadSpan, RoadSpan)) : new Vector3(Rand(-RoadSpan, RoadSpan), 0, c);
             ClearClutter(pos, 1.6f);
             pos.y = GroundAt(pos);
             var person = SarHumanBuilder.Build(index++, Pick(new[] { SarPose.LyingBack, SarPose.LyingFront, SarPose.Waving, SarPose.Curled }));
@@ -793,7 +803,7 @@ public static class SarCityBuilder
     // ───────────────────────── 구조 기지 + 생존자 추적 ─────────────────────────
     static void BuildRescueSystem(GameObject robot)
     {
-        float c0 = -Pitch * 1.5f;
+        float c0 = -Pitch * Half;
         var basePos = new Vector3(c0, 0, c0 - 48f);
 
         // 구조 기지: 바닥 패드, 텐트(적십자), 대기 중인 구급차, 깃대
@@ -823,7 +833,7 @@ public static class SarCityBuilder
         var sys = new GameObject("RescueSystem");
         var dispatcher = sys.AddComponent<RescueDispatcher>();
         dispatcher.baseSpot = spot;
-        dispatcher.streetLines = new[] { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch };
+        dispatcher.streetLines = Lines();
 
         var tracker = sys.AddComponent<SurvivorTracker>();
         tracker.streamer = robot.GetComponentInChildren<FrameStreamer>();
@@ -832,13 +842,13 @@ public static class SarCityBuilder
         tracker.dispatcher = dispatcher;
         tracker.streetLines = dispatcher.streetLines;
         tracker.streetWidth = Street;
-        tracker.mapHalfSize = Pitch * 1.5f + Street + 10f;
+        tracker.mapHalfSize = Pitch * Half + Street + 10f;
         var people = GameObject.Find("People");
         if (people != null) tracker.groundTruthPeople = people.transform;
 
         // 로봇 탐색 범위·피할 조난자
         var ctrl = robot.GetComponent<RobotController>();
-        float area = Pitch * 1.5f + Street / 2f + 6f;
+        float area = Pitch * Half + Street / 2f + 6f;
         ctrl.areaMin = new Vector2(-area, -area);
         ctrl.areaMax = new Vector2(area, area);
         if (people != null) ctrl.obstaclePeople = people.transform;
@@ -870,8 +880,8 @@ public static class SarCityBuilder
             }
         }
         // 도로 위 탐색 지점 (14 m 간격) — 길가·도로 위 조난자
-        float[] lines = { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch };
-        float half = Pitch * 1.5f + Street / 2f;
+        float[] lines = Lines();
+        float half = Pitch * Half + Street / 2f;
         foreach (var c in lines)
             for (float a = -half; a <= half; a += 14f)
             {
@@ -887,22 +897,23 @@ public static class SarCityBuilder
     static Vector3[] StreetLoop()
     {
         var pts = new List<Vector3>();
-        float[] c = { -1.5f * Pitch, -0.5f * Pitch, 0.5f * Pitch, 1.5f * Pitch };
-        for (int i = 0; i < 4; i++)
+        float[] c = Lines();
+        int n = c.Length, e = n - 1;
+        for (int i = 0; i < n; i++)
         {
             bool fwd = i % 2 == 0;
-            pts.Add(new Vector3(fwd ? c[0] : c[3], 0, c[i]));
-            pts.Add(new Vector3(fwd ? c[3] : c[0], 0, c[i]));
+            pts.Add(new Vector3(fwd ? c[0] : c[e], 0, c[i]));
+            pts.Add(new Vector3(fwd ? c[e] : c[0], 0, c[i]));
         }
         // 가로 순회가 (c0, c3)에서 끝남 → 세로 도로를 지그재그로
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < n; i++)
         {
             bool down = i % 2 == 0;
-            pts.Add(new Vector3(c[i], 0, down ? c[3] : c[0]));
-            pts.Add(new Vector3(c[i], 0, down ? c[0] : c[3]));
+            pts.Add(new Vector3(c[i], 0, down ? c[e] : c[0]));
+            pts.Add(new Vector3(c[i], 0, down ? c[0] : c[e]));
         }
         // (c3, c3)에서 도로를 따라 출발점 (c0, c0)으로 복귀
-        pts.Add(new Vector3(c[3], 0, c[0]));
+        pts.Add(new Vector3(c[e], 0, c[0]));
         return pts.ToArray();
     }
 }

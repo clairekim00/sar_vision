@@ -2,7 +2,7 @@
 //   1) Python 탐지 박스 → 촬영 당시 카메라 자세로 광선을 쏴 월드 위치 계산
 //   2) 같은 자리(반경 mergeRadius)에서 confirmHits번 이상 잡히면 생존자로 확정
 //   3) 확정 시: 로봇 정지·주시, 빨간 눈, 위치 마커, Python에 survivor_confirmed 전송(구조대 알림)
-//   4) Python의 alert_ack 수신(또는 시간 초과) → 구조대 출동 → 도착
+//   4) Python의 alert_ack 수신(또는 시간 초과) → 구조대 출동 → 도착 → 구조대원이 조난자를 구급차로 옮김 → 기지 복귀
 //   화면: RESCUE TARGET 패널, 구조 요청 기록, 미니맵
 
 using System.Collections.Generic;
@@ -48,7 +48,7 @@ public class SurvivorTracker : MonoBehaviour
     public float[] streetLines = { -87f, -29f, 29f, 87f };
     public float streetWidth = 14f;
 
-    public enum Stage { Tracking, Sending, Dispatched, Arrived }
+    public enum Stage { Tracking, Sending, Dispatched, Arrived, Evacuating, Done }
 
     public class Survivor
     {
@@ -59,6 +59,7 @@ public class SurvivorTracker : MonoBehaviour
         public float conf;
         public Stage stage;
         public bool confirmed;
+        public bool noVictim;              // 구조대가 현장에서 조난자를 못 찾음 (오탐)
         public string latlon;
         public string snapshot;
         public GameObject marker;
@@ -79,6 +80,9 @@ public class SurvivorTracker : MonoBehaviour
     void Start()
     {
         if (streamer != null) streamer.MessageReceived += OnMessage;
+        // 씬에서 연결이 빠졌으면(예전 씬 파일) 찾아서 연결 — 없으면 구급차가 출동하지 않는다
+        if (dispatcher == null) dispatcher = FindFirstObjectByType<RescueDispatcher>();
+        if (dispatcher == null) Debug.LogError("[SAR] RescueDispatcher가 없습니다. SAR > Build Disaster City로 맵을 다시 만드세요.");
     }
 
     void OnDestroy()
@@ -129,6 +133,15 @@ public class SurvivorTracker : MonoBehaviour
             float robotDist = robot != null ? Vector3.Distance(Flat(robot.transform.position), Flat(hit.point)) : 99f;
             if (NearRescuer(hit.point)) continue;                       // 구조대원은 제외
 
+            // 이미 확정된 생존자 → 다시 확인하러 가지 않고 위치·신뢰도만 갱신
+            var known = ConfirmedNear(hit.point);
+            if (known != null)
+            {
+                known.lastSeen = Time.time;
+                known.conf = Mathf.Max(known.conf, d.conf);
+                continue;
+            }
+
             // 멀거나 작은 박스는 확정하지 않고 다가가서 확인
             bool tooFar = robotDist > confirmMaxRange || (d.y2 - d.y1) < confirmMinBoxPx;
             if (tooFar)
@@ -168,6 +181,13 @@ public class SurvivorTracker : MonoBehaviour
     readonly List<(Vector3 pos, int count, float last)> _candidates = new List<(Vector3, int, float)>();
     readonly List<(Vector3 pos, float time)> _investigated = new List<(Vector3, float)>();
     public int CandidateRequests { get; private set; }
+
+    Survivor ConfirmedNear(Vector3 p)
+    {
+        foreach (var s in _confirmed)
+            if (Vector3.Distance(Flat(s.pos), Flat(p)) < sameSurvivorRadius) return s;
+        return null;
+    }
 
     bool NearRescuer(Vector3 p)
     {
@@ -305,11 +325,24 @@ public class SurvivorTracker : MonoBehaviour
     {
         s.stage = Stage.Dispatched;
         if (dispatcher != null)
-            s.vehicle = dispatcher.Dispatch(s.pos, s.id, () =>
-            {
-                s.stage = Stage.Arrived;
-                Debug.Log($"[SAR] 구조대 도착: 생존자 #{s.id}");
-            });
+            s.vehicle = dispatcher.Dispatch(s.pos, s.id,
+                onArrived: () =>
+                {
+                    s.stage = Stage.Arrived;
+                    Debug.Log($"[SAR] 구조대 도착: 생존자 #{s.id}");
+                },
+                onLoaded: found =>
+                {
+                    s.noVictim = !found;
+                    s.stage = found ? Stage.Evacuating : Stage.Done;
+                    if (s.marker != null) Destroy(s.marker);
+                    Debug.Log(found ? $"[SAR] 생존자 #{s.id} 구급차 탑승 → 기지로 이송" : $"[SAR] 생존자 #{s.id}: 현장에 조난자 없음 (오탐)");
+                },
+                onReturned: () =>
+                {
+                    if (s.stage == Stage.Evacuating) s.stage = Stage.Done;
+                    Debug.Log($"[SAR] 생존자 #{s.id} 이송 완료");
+                });
     }
 
     void Update()
@@ -382,7 +415,7 @@ public class SurvivorTracker : MonoBehaviour
     {
         if (_latest == null) return;
         var s = _latest;
-        float w = 400, h = 118;
+        float w = 470, h = 118;
         var r = new Rect(Screen.width - w - 10, Screen.height - h - 10, w, h);
         FrameStreamer.DrawRect(r, new Color(0.03f, 0.05f, 0.08f, 0.85f));
 
@@ -405,14 +438,21 @@ public class SurvivorTracker : MonoBehaviour
                 float eta = s.vehicle != null && s.vehicle.speed > 0 ? dist / s.vehicle.speed : 0f;
                 status = $"전송 완료 ✓  구조대 출동 중 — 남은 거리 {dist:0} m, ETA {eta:0} s";
                 break;
+            case Stage.Arrived:
+                status = "구조대 도착 ✓  " + (s.vehicle != null ? s.vehicle.StatusText : "구조 진행 중");
+                break;
+            case Stage.Evacuating:
+                float back = s.vehicle != null ? s.vehicle.RemainingDistance : 0f;
+                status = $"환자 이송 중 — 기지까지 {back:0} m";
+                break;
             default:
-                status = "구조대 도착 ✓  구조 진행 중";
+                status = s.noVictim ? "현장 확인: 조난자 없음 (오탐)" : "기지 도착 ✓  이송 완료";
                 break;
         }
         GUI.Label(new Rect(r.x + 8, r.y + 52, w - 16, 20), status);
         if (!string.IsNullOrEmpty(s.snapshot))
             GUI.Label(new Rect(r.x + 8, r.y + 74, w - 16, 20), $"사진: {s.snapshot}");
-        GUI.Label(new Rect(r.x + 8, r.y + 94, w - 16, 20), $"발견 {_confirmed.Count}명  |  출동 {CountStage(Stage.Dispatched)}  |  도착 {CountStage(Stage.Arrived)}");
+        GUI.Label(new Rect(r.x + 8, r.y + 94, w - 16, 20), $"발견 {_confirmed.Count}명  |  출동 {CountStage(Stage.Dispatched)}  |  구조 중 {CountStage(Stage.Arrived)}  |  이송 {CountStage(Stage.Evacuating)}  |  완료 {_confirmed.FindAll(x => x.stage == Stage.Done && !x.noVictim).Count}");
     }
 
     int CountStage(Stage st) => _confirmed.FindAll(x => x.stage == st).Count;
@@ -429,7 +469,9 @@ public class SurvivorTracker : MonoBehaviour
         for (int i = 0; i < n; i++)
         {
             var s = _confirmed[_confirmed.Count - 1 - i];
-            string st = s.stage == Stage.Sending ? "전송 중" : s.stage == Stage.Dispatched ? "출동" : "도착";
+            string st = s.stage == Stage.Sending ? "전송 중" : s.stage == Stage.Dispatched ? "출동"
+                      : s.stage == Stage.Arrived ? "구조 중" : s.stage == Stage.Evacuating ? "이송 중"
+                      : s.noVictim ? "조난자 없음" : "이송 완료";
             string gt = s.gtDist < 0 ? "" : s.IsTrue(gtMatchRadius) ? "  검증 ✓" : "  검증 ✗(오탐)";
             GUI.Label(new Rect(r.x + 8, r.y + 24 + i * lh, w, lh), $"#{s.id}  {s.latlon}   [{st}]{gt}");
         }
@@ -478,6 +520,7 @@ public class SurvivorTracker : MonoBehaviour
             if (!s.confirmed) Dot(ToMap(s.pos), 5, new Color(1f, 0.6f, 0.1f), null);
         foreach (var s in _confirmed)
         {
+            if (s.stage == Stage.Evacuating || s.stage == Stage.Done) continue;   // 이미 옮김
             bool blink = s.stage != Stage.Arrived && Mathf.Repeat(Time.time * 2f, 1f) < 0.5f;
             Dot(ToMap(s.pos), blink ? 9 : 7, s.stage == Stage.Arrived ? new Color(0.2f, 1f, 0.3f) : new Color(1f, 0.15f, 0.1f), null);
         }
