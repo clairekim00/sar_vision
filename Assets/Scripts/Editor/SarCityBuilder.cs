@@ -16,7 +16,8 @@ using static SarBuildUtil;
 public static class SarCityBuilder
 {
     const string ScenePath = "Assets/Scenes/SARCity.unity";
-    const int Seed = 2024;
+    public const int DefaultSeed = 2024;   // 메뉴로 만드는 기본 도시. 학습 데이터는 다른 시드로 만든다 (SarDatasetGenerator)
+    static float _victimDensity = 1f;      // 조난자 배치 확률 배수 (학습 데이터용 도시는 더 많이)
 
     const float Block = 44f;      // 블록 한 변
     const float Street = 14f;     // 도로 폭
@@ -49,14 +50,18 @@ public static class SarCityBuilder
     static List<Lot> _lots = new List<Lot>();
 
     [MenuItem("SAR/Build Disaster City")]
-    public static void Build()
+    public static void Build() => Build(DefaultSeed);
+
+    /// <summary>시드로 도시를 만든다. victimDensity > 1 이면 조난자를 더 많이 배치 (학습 데이터용).</summary>
+    public static bool Build(int seed, float victimDensity = 1f)
     {
         if (EditorApplication.isPlaying)
         {
             Debug.LogError("[SAR] Play 중에는 월드를 만들 수 없습니다. Play를 멈추고 다시 실행하세요.");
-            return;
+            return false;
         }
-        Begin(Seed);
+        _victimDensity = victimDensity;
+        Begin(seed);
         EnsureFolder("Assets/Scenes");
         var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
 
@@ -100,7 +105,8 @@ public static class SarCityBuilder
         EditorSceneManager.SaveScene(scene, ScenePath);
         EditorBuildSettings.scenes = new[] { new EditorBuildSettingsScene(ScenePath, true) };
         AssetDatabase.SaveAssets();
-        Debug.Log($"[SAR] 재난 도시 생성 완료: {ScenePath}");
+        Debug.Log($"[SAR] 재난 도시 생성 완료 (시드 {seed}): {ScenePath}");
+        return true;
     }
 
     static void Progress(string msg, float p) => EditorUtility.DisplayProgressBar("SAR 재난 도시", msg, p);
@@ -715,7 +721,7 @@ public static class SarCityBuilder
 
         foreach (var lot in lots)
         {
-            if (!Chance(0.6f)) continue;
+            if (!Chance(Mathf.Min(1f, 0.6f * _victimDensity))) continue;
 
             var side = Vector3.Cross(lot.streetDir, Vector3.up);
             Vector3 pos;
@@ -743,6 +749,7 @@ public static class SarCityBuilder
             pos.y = GroundAt(pos, out var normal);
 
             var person = SarHumanBuilder.Build(index++, pose);
+            if (buried) person.name += "_Buried";
             person.transform.SetParent(root);
             var rot = Quaternion.Euler(0, yaw, 0);
             if (pose != SarPose.Standing && pose != SarPose.Waving)
@@ -765,7 +772,7 @@ public static class SarCityBuilder
         // 건물 안 조난자 (출입구·창문 너머로 보임)
         foreach (var lot in lots)
         {
-            if (lot.collapsed || !Chance(0.5f)) continue;
+            if (lot.collapsed || !Chance(Mathf.Min(1f, 0.5f * _victimDensity))) continue;
             Vector3 pos = lot.center;
             for (int tries = 0; tries < 20; tries++)
             {
@@ -786,7 +793,7 @@ public static class SarCityBuilder
         }
 
         // 길 위에 쓰러진 사람
-        for (int i = 0; i < 4; i++)
+        for (int i = 0; i < Mathf.RoundToInt(4 * _victimDensity); i++)
         {
             int line = Rng.Next(Blocks + 1);
             float c = Line(line) + (Chance(0.5f) ? 1 : -1) * Rand(3.5f, 5.5f);
