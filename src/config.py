@@ -24,6 +24,16 @@ LABELS_DIR = DATA_DIR / "labels"
 VIDEOS_DIR = DATA_DIR / "videos"
 CAPTURES_DIR = ROOT_DIR / "captures"
 LOGS_DIR = ROOT_DIR / "logs"
+SIM_DIR = DATA_DIR / "sim"              # Unity 합성 학습 데이터 (SARBridge/dataset 에서 가져옴)
+REAL_DIR = DATA_DIR / "coco128"         # 실사 확인용 COCO 128장 (평가 때 자동 다운로드, train2017 일부)
+COCO_PERSON_DIR = DATA_DIR / "coco_person"  # 학습에 섞는 실사 사람 사진 (COCO val2017 → 사람 라벨만)
+RUNS_DIR = ROOT_DIR / "runs"            # ultralytics 학습 결과
+
+# Unity 프로젝트 (Windows 드라이브). 다른 위치면 SAR_UNITY_DIR 환경 변수로 지정
+UNITY_PROJECT_DIR = Path(os.environ.get("SAR_UNITY_DIR", "/mnt/c/sar_vision unity/SARVisionSim"))
+UNITY_BRIDGE_DIR = UNITY_PROJECT_DIR / "SARBridge"
+
+FINETUNED_MODEL = "sar_person.pt"       # 합성 데이터로 파인튜닝한 모델 (models/)
 
 _RUNTIME_DIRS = (MODELS_DIR, IMAGES_DIR, LABELS_DIR, VIDEOS_DIR, CAPTURES_DIR, LOGS_DIR)
 

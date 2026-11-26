@@ -1,0 +1,94 @@
+"""SAR Vision 실행 진입점.
+
+    python main.py                 # 탐지 파이프라인 (기본 입력: Unity 로봇 카메라)
+    python main.py run --source data/videos/a.mp4 --seconds 60
+    python main.py data            # Unity 합성 데이터 가져오기·검사·미리보기
+    python main.py train           # 합성 데이터로 파인튜닝 → models/sar_person.pt
+    python main.py eval            # 기본 yolo11n vs 파인튜닝 모델 비교
+
+파인튜닝 모델로 실행:  SAR_MODEL=sar_person.pt python main.py   (또는 --model sar_person.pt)
+"""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+
+from src.config import FINETUNED_MODEL, UNITY_BRIDGE_DIR, Settings, setup_logging
+
+
+def cmd_run(args, settings: Settings) -> None:
+    from src.pipeline import Pipeline
+
+    if args.source is not None:
+        settings.source = args.source
+    if args.conf is not None:
+        settings.conf = args.conf
+    if args.model is not None:
+        settings.model = args.model
+    Pipeline(settings).run(seconds=args.seconds)
+
+
+def cmd_data(args, settings: Settings) -> None:
+    from src.dataset import check, import_unity, preview
+
+    if args.check_only:
+        check()
+    else:
+        import_unity(args.src)
+    if args.preview:
+        preview(n=args.preview)
+
+
+def cmd_train(args, settings: Settings) -> None:
+    from src.train import run
+
+    run(args)
+
+
+def cmd_eval(args, settings: Settings) -> None:
+    from src.evaluate import run
+
+    run(args.models, args.conf, args.skip_real, args.skip_views)
+
+
+def main() -> None:
+    settings = Settings.from_env()
+    ap = argparse.ArgumentParser(description="SAR Vision: 수색·구조 인명 탐지")
+    sub = ap.add_subparsers(dest="cmd")
+
+    p = sub.add_parser("run", help="탐지 파이프라인 (기본)")
+    p.add_argument("--source", help=f"입력 (기본 {settings.source}): unity, 영상 경로, 웹캠 번호, rtsp://")
+    p.add_argument("--model", help=f"모델 (기본 {settings.model}), 예: {FINETUNED_MODEL}")
+    p.add_argument("--conf", type=float, help=f"탐지 임계값 (기본 {settings.conf})")
+    p.add_argument("--seconds", type=float, help="이 시간 후 종료")
+    p.set_defaults(func=cmd_run)
+
+    p = sub.add_parser("data", help="Unity 합성 데이터 가져오기·검사")
+    p.add_argument("--src", type=Path, default=UNITY_BRIDGE_DIR / "dataset")
+    p.add_argument("--check-only", action="store_true")
+    p.add_argument("--preview", type=int, default=12, help="라벨 미리보기 이미지 수 (captures/dataset_preview/)")
+    p.set_defaults(func=cmd_data)
+
+    from src.train import add_args as add_train_args
+
+    p = sub.add_parser("train", help="합성 데이터로 파인튜닝")
+    add_train_args(p)
+    p.set_defaults(func=cmd_train)
+
+    p = sub.add_parser("eval", help="모델 비교 평가")
+    p.add_argument("--models", nargs="+", default=["yolo11n.pt", FINETUNED_MODEL])
+    p.add_argument("--conf", type=float, default=0.25)
+    p.add_argument("--skip-real", action="store_true")
+    p.add_argument("--skip-views", action="store_true")
+    p.set_defaults(func=cmd_eval)
+
+    args = ap.parse_args()
+    if args.cmd is None:   # 인자 없이 실행 = 파이프라인
+        args = ap.parse_args(["run"])
+    setup_logging(settings.log_level)
+    args.func(args, settings)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,7 +1,9 @@
 # SAR Vision
 
 YOLO 기반 수색·구조(SAR) 인명 탐지 시스템입니다.
-웹캠, 영상 파일, RTSP 스트림에서 사람을 실시간으로 탐지하고, PySide6 GUI로 결과를 보여 주며, 탐지 이벤트를 스냅샷과 로그로 저장합니다.
+Unity 재난 현장 시뮬레이션의 로봇 카메라(또는 영상 파일·웹캠·RTSP)에서 사람을 실시간으로 탐지하고,
+생존자를 확정하면 구조대 알림·스냅샷·로그를 남깁니다. 화면 표시는 Unity가 맡습니다 (별도 GUI 없음).
+누워 있거나 잔해에 깔린 사람을 잘 잡도록 Unity 합성 데이터로 YOLO를 파인튜닝합니다.
 
 > 개발 진행 상황은 [PLAN.md](PLAN.md)에 정리되어 있습니다.
 
@@ -26,10 +28,32 @@ Unity 프로젝트 위치: `C:\sar_vision unity\SARVisionSim` (이 저장소 밖
 ## 실행
 
 ```bash
-python main.py
+python main.py                     # 탐지 파이프라인 (Unity 접속 대기, 포트 5005) → Unity에서 Play
+python main.py run --source data/videos/a.mp4 --seconds 60
+python main.py run --model sar_person.pt          # 파인튜닝 모델로 실행
 ```
 
-> 아직 개발 중입니다. 단계별 실행 방법은 구현이 끝나는 대로 추가합니다.
+## 파인튜닝 (누운·깔린 사람 탐지 개선)
+
+1. **Unity**: 메뉴 `SAR > Generate Training Data`
+   - 시드가 다른 도시 7개(학습 6 + 검증 1)에서 330장씩, 약 2,300장 + YOLO 라벨 → `SARBridge/dataset/`
+   - 라벨은 사람마다 다른 색의 마스크를 렌더링해 **보이는 부분만** 박스로 만듦 (가려진 사람도 정확)
+   - 먼저 `SAR > Generate Training Data (Quick Test)`(32장)로 확인하면 좋음 → `python main.py data --src ".../SARBridge/dataset_test"`
+   - 끝나면 기본 도시(시드 2024)를 다시 만들어 둠. 중간에 멈추려면 진행 창의 Cancel
+2. **학습**: `python main.py train` → `data/sim/`으로 가져와 검사 → COCO 실사 사람 사진과 섞어 yolo11n 파인튜닝 (30 epoch, imgsz 960) → `models/sar_person.pt`
+   - 합성만으로 학습하면 실제 사진의 사람을 못 잡게 됨 (COCO AP50 0.79 → 0.005). 그래서 실사를 섞는 것이 기본 (`--sim-only`로 끔)
+   - COCO val2017은 처음 한 번 약 860 MB 다운로드 (`data/coco_dl/` → `data/coco_person/`)
+3. **비교**: `python main.py eval` → 기본 yolo11n vs `sar_person.pt`
+   - 합성 검증 도시: AP50, 재현율, 자세·실내·깔림·보이는 비율·거리별 재현율
+   - 조난자 시점 이미지 (`SAR > Capture Victim Views`): 자세별 탐지율
+   - 실사 사진 COCO 128장: 실제 사람 탐지 성능이 떨어지지 않았는지 확인
+   - 결과는 `logs/eval_<시각>.json`
+
+```bash
+python main.py data --preview 20   # 라벨 확인 이미지 → captures/dataset_preview/ (초록 = 라벨, 회색 = 기준 미달)
+python main.py train --epochs 50 --batch 8 --skip-import
+python main.py eval --models yolo11n.pt yolo11s.pt sar_person.pt --conf 0.25
+```
 
 ### 모듈별 테스트
 
@@ -38,6 +62,8 @@ python -m src.config                              # 현재 설정 출력
 python -m src.detector [이미지]                    # 탐지 테스트 → captures/detector_test.jpg
 python -m src.video_source data/videos/a.mp4      # 입력 테스트 (--show: 창으로 보기, --seconds N)
 python -m src.video_source unity                  # Unity 접속 대기 (포트 5005)
+python -m src.pipeline --seconds 30               # 파이프라인만
+python -m src.dataset --check-only                # data/sim 라벨 검사
 ```
 
 ### 설정
@@ -66,12 +92,17 @@ python -m src.config   # 현재 설정 확인
 
 ```
 sar_vision/
+├── main.py         # 실행 진입점 (run / data / train / eval)
 ├── src/            # 소스 코드
-├── models/         # YOLO 가중치 (.pt)
+├── tools/          # 실험·자산 도구 (열화상 비교, 텍스처 다운로드)
+├── models/         # YOLO 가중치 (.pt), 파인튜닝 결과 sar_person.pt
 ├── data/
-│   ├── images/     # 학습 이미지
+│   ├── sim/        # Unity 합성 학습 데이터 (main.py train이 가져옴)
+│   ├── coco128/    # 실사 확인용 (평가 때 자동 다운로드)
+│   ├── images/     # (실제) 학습 이미지
 │   ├── labels/     # YOLO 형식 라벨
 │   └── videos/     # 테스트 영상
+├── runs/           # 학습 결과 그래프·가중치 (ultralytics)
 ├── captures/       # 탐지 스냅샷
 ├── logs/           # 실행 로그, 탐지 이벤트
 ├── PLAN.md         # 개발 계획

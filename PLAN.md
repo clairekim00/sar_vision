@@ -1,6 +1,6 @@
 # SAR Vision 개발 계획
 
-YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 GUI.
+YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템. 화면은 Unity가 담당 (GUI 없음, 2026-11-26 결정).
 
 ## 환경
 
@@ -9,7 +9,7 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
   - Unity 에디터: Windows에서 실행
 - GPU: NVIDIA RTX 3050
 - Python 3.12 (`.venv`)
-- 주요 패키지: ultralytics, torch (CUDA), opencv-python, PySide6, pandas, polars
+- 주요 패키지: ultralytics, torch (CUDA), opencv-python, pandas, polars
 
 ## 저장소 (GitHub, 비공개)
 
@@ -47,9 +47,15 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
 - [x] **4. `src/pipeline.py`**: Unity 프레임 → YOLO → 탐지 박스를 Unity로 전송 → 생존자 확정 이벤트 처리 (2026-11-25)
   - 구조대 알림(`RescueNotifier`): `logs/rescue_alerts.jsonl`, `logs/survivors.csv`, 스냅샷 `captures/survivor_*.jpg`
   - 기본 탐지 설정: yolo11n, imgsz 960, conf 0.15, 어두우면 CLAHE 보정
-- [ ] **5. `src/gui.py`**: PySide6 GUI (실시간 영상, 탐지 목록, 시작·정지)
-- [ ] **6. `src/train.py`**: `data/`로 YOLO 파인튜닝
-- [ ] **7. `main.py`**: 실행 진입점
+- ~~5. `src/gui.py`: PySide6 GUI~~ → **삭제** (2026-11-26)
+  - 영상·탐지 박스·미니맵·구조 패널은 Unity가 이미 보여 주고, 기록은 logs/·captures/에 남음 → 같은 화면을 두 번 만드는 셈
+  - 실제 로봇으로 넘어가 관제 화면이 필요해지면 그때 웹 대시보드로 (WSL에서 띄우고 Windows 브라우저로 보기)
+- [x] **6. 학습**: `src/dataset.py`(가져오기·검사·미리보기), `src/train.py`(파인튜닝), `src/evaluate.py`(비교) (2026-11-26)
+  - `data/sim/` ← `SARBridge/dataset/`, `sim.yaml` 자동 생성, 라벨 형식 검사
+  - yolo11n에서 사람 1클래스 파인튜닝 (30 epoch, imgsz 960, batch 8 = GPU 약 3 GB) → `models/sar_person.pt` (+ `.json` 학습 정보)
+  - 평가 3종: 합성 검증 도시(AP50·자세별 재현율) / 조난자 시점 이미지 / 실사 COCO 128장(성능 유지 확인)
+  - COCO 128장으로 만든 가짜 데이터로 가져오기 → 학습 → 평가 흐름 확인 완료 (실제 합성 데이터로는 아직)
+- [x] **7. `main.py`**: `run`(기본) / `data` / `train` / `eval` (2026-11-26)
 
 ## Unity 시뮬레이션 맵
 
@@ -78,12 +84,39 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템 + PySide6 G
 - [x] **U4. 프레임 스트리밍** (2026-11-24, 1280x720 약 19 fps): Unity 카메라 → TCP(JPEG) → `video_source.py`의 `UnitySource`
   - Python(WSL)이 서버로 포트를 열고, Unity(Windows)가 `localhost:포트`로 접속
     (WSL2 기본 설정에서 Windows의 localhost가 WSL로 전달되므로 IP 설정·방화벽 작업 불필요)
-- [ ] **U5. 합성 데이터 생성**: 사람 위치로 YOLO 라벨 자동 생성 → `data/images`, `data/labels`
-- [ ] **U6. 학습·평가**: 6단계 `train.py`로 파인튜닝, 기본 모델과 탐지 성능 비교
+- [~] **U5. 합성 데이터 생성**: `Editor/SarDatasetGenerator.cs` (메뉴 SAR > Generate Training Data) (2026-11-26 코드 완성, 실행 전)
+  - `SarCityBuilder.Build(seed, victimDensity)`: 시드·조난자 밀도 지정 가능 (기본 메뉴는 시드 2024, 밀도 1 → 기존과 같은 도시)
+  - 학습 시드 101~106, 검증 시드 201, 시드당 330장, 조난자 밀도 1.6배
+  - 라벨: 계획했던 레이캐스트 대신 **사람별 색 마스크 렌더링** (가려짐 포함 / 사람만 두 번) → 보이는 픽셀로 박스
+    - 충돌체 없는 벽(Lintel)·바닥판(Slab)·깔림 판에 가려져도 정확 → 충돌체 추가 작업은 필요 없어짐
+    - 보이는 비율 10%↑ 또는 400 px↑, 높이 10 px↑. 기준 미달인데 150 px↑ 보이면 장면을 버림
+  - 깔린 조난자 이름에 `_Buried` 추가 (자세별 평가용)
+  - 에디터를 멈추지 않도록 업데이트마다 6장씩 생성, 진행 창에서 취소 가능, 끝나면 기본 도시 복원
+  - Unity 꺼진 상태에서 Unity 내장 Roslyn으로 전체 스크립트 컴파일 확인 (오류 없음)
+  - 퀵 테스트(32장)에서 찾아 고친 문제 (2026-11-26):
+    - URP **GPU Resident Drawer**가 같은 프레임에서 바꾼 재질·켜짐을 반영하지 않아 가려짐이 무시되고 잔해가 사람으로 읽힘
+      → 생성하는 동안만 끄고 끝나면 복원 (PC_RPAsset 설정은 그대로 1)
+    - **SSAO**(PC_Renderer)가 Unlit 색도 어둡게 함 → 사람 번호를 R 값 대신 R/G 비율로 읽음
+    - 마스크 검사 추가: 검정·사람 색이 아닌 픽셀이 0.2%를 넘으면 중단하고 `mask_error.png` 저장 (틀린 라벨을 조용히 만들지 않음)
+  - 수정 후 퀵 테스트: 라벨 박스가 보이는 부분에 정확히 맞음 (깔림·실내·탐조등 장면 확인), 박스 높이 중앙값 29 px
+- [~] **U6. 학습·평가** (2026-11-26 1차): 합성 2,310장(학습 1,980 / 검증 330, 박스 3,655) → 30 epoch, 22분 → `models/sar_person.pt`
+  - 합성 검증 도시: AP50 0.211 → **0.685**, 재현율 12% → 60% (누움 2%→75%, 엎드림 0%→58%, 웅크림 6%→72%, 깔림 0/10→8/10)
+  - 조난자 시점(기본 도시 38장): 39% → **92%** (LyingBack 2/8 → 8/8)
+  - **실사 COCO 128장: AP50 0.788 → 0.005 (붕괴)** → 기본 도형 사람만 '사람'으로 배움. 실제 카메라에는 쓸 수 없음
+  - 빈 장면 오탐도 0% → 12%
+  - **기본 모델은 yolo11n.pt 유지**. 다음: 실사 사람 데이터(COCO)를 섞어 다시 학습해서 실사 성능을 지키면서 누운 사람 탐지를 올리기
+  - 이 모델은 `models/sar_person_simonly.pt`로 보관 (비교용)
+- [~] **U6 2차: 합성 + 실사 섞어 학습** (2026-11-26 22:40 시작, 결과 미확인)
+  - COCO val2017(5,000장) → 사람 라벨만: `data/coco_person/` 학습 2,943장(사람 없는 사진 550 포함) / 검증 350장
+    (`python -m src.dataset --coco`, 처음 한 번 약 860 MB 다운로드 → `data/coco_dl/`)
+  - `data/mix.yaml`: 학습 = 합성 1,980 + 실사 2,943 = 4,923장, 검증 = 합성 330 + 실사 350
+  - 평가용 COCO 128장(train2017)과 겹치지 않음
+  - `main.py train`의 기본이 '실사 섞기'로 바뀜 (`--sim-only`로 합성만)
+  - epoch당 약 2분 10초, 30 epoch 약 65분 → `models/sar_person.pt`
 
 ### 권장 진행 순서
 
-1 → 2 → 3 → **U1 → U4(최소 장면) → 4 → U2·U3** → 5 → **U5** → 6 → **U6** → 7
+1 → 2 → 3 → **U1 → U4(최소 장면) → 4 → U2·U3** → **U5** → 6 → **U6** → 7  (5 GUI 삭제)
 
 2026-11-24 변경: Unity를 먼저 연결한다.
 - WSL에서는 웹캠을 바로 쓸 수 없고 테스트 영상도 없어서, Python만으로는 4단계를 확인할 입력이 없음
@@ -138,6 +171,23 @@ U5 + U6 (누운·깔린 사람 탐지 개선)을 시작하기로 함. 아직 코
    (imgsz 960, epochs 30 정도, batch 자동) → `models/sar_person.pt`
 3. 비교: 기존 yolo11n vs 파인튜닝 모델 (검증 시드의 조난자 시점 이미지: 서 있음/누움/실내 탐지율)
 4. 선택: Mixamo 실사 사람 모델 (사용자가 받아야 함)
+
+### 다음에 할 일 (2026-11-26 밤 중단 지점)
+
+- **먼저**: 2차 학습(합성 + 실사)이 끝났는지 확인 → `models/sar_person.json`의 created가 22:40 이후인지,
+  `runs/train/sar_person/results.csv`가 30 epoch까지 있는지. 중간에 끊겼으면 `python main.py train --skip-import` 다시 실행
+- 비교: `python main.py eval --models yolo11n.pt sar_person_simonly.pt sar_person.pt`
+  - 목표: 실사 COCO 128 AP50 0.75 이상 유지 + 합성 검증 도시·조난자 시점에서 누운 사람 탐지 개선
+  - 실사가 여전히 많이 떨어지면: 실사 비율 늘리기, lr0 낮추기, backbone 일부 고정(freeze=10)
+- 결과가 좋으면 파이프라인 기본 모델을 `sar_person.pt`로 바꾸고 Unity 주행으로 확인
+
+### 이전 계획 (2026-11-26 낮)
+
+1. ~~퀵 테스트~~ (완료, 라벨 정상) — Unity 열고 `SAR > Generate Training Data (Quick Test)` → `python main.py data --src "/mnt/c/sar_vision unity/SARVisionSim/SARBridge/dataset_test" --preview 20`
+   → `captures/dataset_preview/`에서 박스가 사람에 딱 맞는지 확인
+2. 문제 없으면 `SAR > Generate Training Data` (전체) → `python main.py train` → `python main.py eval`
+3. 개선되면 파이프라인 기본 모델을 `sar_person.pt`로 바꾸고 Unity에서 실제 주행으로 확인
+4. 남은 문제: 2x2 맵에서 로봇이 사람을 보고도 지나침 (원인 미조사), 누운 조난자 위치 16 m 오차
 
 ## 메모
 

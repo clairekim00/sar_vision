@@ -50,7 +50,7 @@ def main() -> None:
     stats: dict = defaultdict(lambda: {"rgb": [0, 0], "thermal": [0, 0]})
     rows = []
     for f in sorted((VIEWS / "rgb").glob("*.png")):
-        m = re.search(r"_(" + "|".join(POSES) + r")(_Indoor)?_(\d+)m\.png$", f.name)
+        m = re.search(r"_(" + "|".join(POSES) + r")((?:_Indoor|_Buried)*)_(\d+)m\.png$", f.name)
         if not m:
             continue
         pose, dist = m.group(1), int(m.group(3))
