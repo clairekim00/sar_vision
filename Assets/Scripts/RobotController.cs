@@ -56,6 +56,7 @@ public class RobotController : MonoBehaviour
     public float PanAngle => _panAngle;
     public bool Focusing => Time.time < _focusUntil;
     public bool Yielding { get; private set; }
+    bool _givingWay, _giveWayFlip;      // 구급차에 길을 비켜 주는 중 / 비키는 쪽 반대로
     public bool Investigating => _investigating;
     public Vector3 InvestigateTarget => _invTarget;
     public bool Dwelling => Time.time < _dwellUntil;
@@ -228,6 +229,13 @@ public class RobotController : MonoBehaviour
     }
 
     /// <summary>차체가 p에 있을 때 벽·큰 잔해와 겹치는지 (낮은 잔해는 넘어갈 수 있으므로 무시).</summary>
+    static bool AmbulanceBlocked(Vector3 p)
+    {
+        foreach (var v in RescueVehicle.All)
+            if (v != null && v.Overlaps(p, 0.75f, 0.75f)) return true;
+        return false;
+    }
+
     bool BodyBlocked(Vector3 p, float yaw) =>
         Physics.CheckBox(p + Vector3.up * 1.0f, new Vector3(0.5f, 0.45f, 0.72f), Quaternion.Euler(0, yaw, 0), ~0, QueryTriggerInteraction.Ignore);
 
@@ -363,6 +371,29 @@ public class RobotController : MonoBehaviour
             if (kb.dKey.isPressed) _yaw += turnSpeed * dt;
         }
 
+        // 구급차 양보
+        foreach (var v in RescueVehicle.All)
+        {
+            if (v == null || v.Arrived) continue;              // 정차한 구급차는 아래 차체 겹침 검사로만 피함
+            Vector3 tv = v.transform.position - transform.position;
+            tv.y = 0;
+            if (v.Waiting && v.WaitTime > 0.8f && tv.magnitude < 15f)
+            {
+                // 구급차가 나 때문에 서 있음 → 구급차 진행 방향의 옆으로 비켜 준다 (원래 있던 쪽으로)
+                Vector3 vf = Flat(v.transform.forward).normalized;
+                Vector3 side = Vector3.Cross(Vector3.up, vf);
+                float s = Vector3.Dot(-tv, side) >= 0f ? 1f : -1f;
+                if (_giveWayFlip) s = -s;
+                steerTo = transform.position + side * s * 4f + vf * 1f;
+                targetSpeed = spd;
+                Yielding = true;
+                _givingWay = true;
+                break;
+            }
+            if (tv.magnitude < 7f && Vector3.Dot(transform.forward, tv.normalized) > 0.4f) { targetSpeed = Mathf.Min(targetSpeed, 0f); Yielding = true; }
+        }
+        if (!Yielding) { _givingWay = false; _giveWayFlip = false; }
+
         if (steerTo.HasValue)
         {
             Vector3 to = Flat(steerTo.Value) - Flat(transform.position);
@@ -375,14 +406,6 @@ public class RobotController : MonoBehaviour
             }
         }
 
-        // 구급차가 바로 앞에 있으면 양보
-        foreach (var v in RescueVehicle.All)
-        {
-            if (v == null) continue;
-            Vector3 tv = v.transform.position - transform.position;
-            tv.y = 0;
-            if (tv.magnitude < 7f && Vector3.Dot(transform.forward, tv.normalized) > 0.4f) { targetSpeed = Mathf.Min(targetSpeed, 0f); Yielding = true; }
-        }
         _speedNow = Mathf.MoveTowards(_speedNow, targetSpeed, (Yielding ? 8f : 3f) * dt);
 
         // 끼임 감지: 이동 명령 중인데 5초 동안 1 m도 못 가면 다른 지점으로
@@ -408,7 +431,9 @@ public class RobotController : MonoBehaviour
         Vector3 pos = transform.position + fwd * _speedNow * dt;
 
         // 충돌: 벽을 뚫고 지나가지 않도록, 새 위치가 막히면 제자리 (경로 재계획은 끼임 감지가 처리)
-        if (Mathf.Abs(_speedNow) > 0.01f && BodyBlocked(pos, _yaw) && !BodyBlocked(transform.position, _yaw))
+        // 구급차 차체 안으로는 들어가지 않음 (구급차에는 충돌체가 없어서 따로 검사)
+        bool hitAmbulance = AmbulanceBlocked(pos) && !AmbulanceBlocked(transform.position);
+        if (Mathf.Abs(_speedNow) > 0.01f && (hitAmbulance || BodyBlocked(pos, _yaw) && !BodyBlocked(transform.position, _yaw)))
         {
             pos = transform.position;
             _speedNow = 0f;
@@ -416,6 +441,7 @@ public class RobotController : MonoBehaviour
             if (_blockedTime > 1.5f)
             {
                 _blockedTime = 0f;
+                if (_givingWay) _giveWayFlip = !_giveWayFlip;  // 비키는 쪽이 막혔으면 반대쪽으로
                 if (_investigating) EndInvestigate(false);
                 else if (_goal >= 0 && !_visited[_goal]) { _visited[_goal] = true; VisitedCount++; }
                 _goal = -1;

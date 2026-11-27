@@ -12,8 +12,17 @@ public class RescueVehicle : MonoBehaviour
 
     public float speed = 9f;
     public float lane = 2.4f;               // 도로 중심선에서 오른쪽으로 비켜 주행 (로봇은 중심선)
-    public float safeDistance = 8f;         // 앞에 로봇이 있으면 멈추는 거리
+    public float clearance = 0.3f;          // 로봇과 비켜 지나갈 때 최소 간격 (m)
+    public float earlyArriveDistance = 12f; // 목적지 이만큼 앞에서 로봇에 막히면 그 자리에 정차 (구조대원이 걸어감)
+    /// <summary>앞으로 갈 경로에 로봇이 있어 멈춰 있음.</summary>
     public bool Waiting { get; private set; }
+    /// <summary>로봇 때문에 계속 멈춰 있은 시간 (초).</summary>
+    public float WaitTime { get; private set; }
+
+    // 차체 크기 (AmbulanceFactory: 폭 2.1 m, 길이 4.9 m, 원점 = 바닥 중앙)
+    public const float HalfWidth = 1.1f, HalfLength = 2.45f;
+    const float RobotHalfWidth = 0.6f, RobotHalfLength = 0.75f;
+    const float Decel = 14f;                // 정지할 때 감속 (m/s²)
     public List<Vector3> path = new List<Vector3>();
     public Vector3 victim;
     public Action onArrived;                // 현장 도착 (구조대원 하차)
@@ -45,6 +54,7 @@ public class RescueVehicle : MonoBehaviour
     Vector3 _start, _base;
     MaterialPropertyBlock _mpb;
     RobotController _robot;
+    float _minGap = float.MaxValue;         // 이번 주행에서 로봇 차체와의 최소 간격 (확인용 로그)
 
     void OnEnable() => All.Add(this);
     void OnDisable() => All.Remove(this);
@@ -65,15 +75,68 @@ public class RescueVehicle : MonoBehaviour
         return path[i] + Vector3.Cross(Vector3.up, dir.normalized) * lane;
     }
 
-    bool RobotAhead()
+    static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
+
+    /// <summary>p가 차체(+margin) 안에 있는지 (로봇이 구급차 안으로 들어가지 않게 할 때도 사용).</summary>
+    public bool Overlaps(Vector3 p, float marginX, float marginZ)
+    {
+        Vector3 d = Flat(p) - Flat(transform.position);
+        Vector3 f = Flat(transform.forward).normalized;
+        Vector3 r = Vector3.Cross(Vector3.up, f);
+        return Mathf.Abs(Vector3.Dot(d, r)) < HalfWidth + marginX && Mathf.Abs(Vector3.Dot(d, f)) < HalfLength + marginZ;
+    }
+
+    /// <summary>
+    /// 앞으로 달릴 경로(정지 거리 + 여유) 위나 차체 앞쪽에 로봇이 있으면 true.
+    /// 진행 방향 정면만 보면 교차로에서 돌 때나 로봇이 옆에서 들어올 때 놓쳐서 (2026-11-27 로봇과 겹침) 경로를 따라 검사한다.
+    /// </summary>
+    bool RobotInPath()
     {
         if (_robot == null) return false;
-        Vector3 to = _robot.transform.position - transform.position;
-        to.y = 0;
-        if (to.magnitude > safeDistance) return false;
-        float ahead = Vector3.Dot(transform.forward, to);
-        float side = Mathf.Abs(Vector3.Dot(transform.right, to));
-        return ahead > 0f && side < 2.2f;                        // 진행 방향 앞, 차폭+여유 안쪽
+        Vector3 rp = Flat(_robot.transform.position);
+        float reach = HalfWidth + RobotHalfWidth + clearance;  // 경로 중심선에서 이 안이면 부딪힘
+
+        // 차체 바로 옆·앞 (옆에서 다가온 로봇)
+        Vector3 d = rp - Flat(transform.position);
+        Vector3 f = Flat(transform.forward).normalized;
+        float ahead = Vector3.Dot(d, f);
+        if (Mathf.Abs(Vector3.Dot(d, Vector3.Cross(Vector3.up, f))) < reach &&
+            ahead > -HalfLength && ahead < HalfLength + RobotHalfLength + 1.5f) return true;
+
+        // 앞으로 갈 경로
+        float look = HalfLength + RobotHalfLength + _speedNow * _speedNow / (2f * Decel) + 4f;
+        Vector3 a = Flat(transform.position);
+        float walked = 0f;
+        for (int k = _i; k < path.Count && walked < look; k++)
+        {
+            Vector3 b = Flat(LaneTarget(k));
+            float len = (b - a).magnitude;
+            if (len > 1e-3f)
+            {
+                Vector3 end = a + (b - a) * Mathf.Min(1f, (look - walked) / len);
+                if (DistToSegment(rp, a, end) < reach) return true;
+            }
+            walked += len;
+            a = b;
+        }
+        return false;
+    }
+
+    /// <summary>로봇 중심에서 차체 상자까지의 거리 - 로봇 반폭 (0 이하면 겹침).</summary>
+    float GapTo(Vector3 p)
+    {
+        Vector3 d = Flat(p) - Flat(transform.position);
+        Vector3 f = Flat(transform.forward).normalized;
+        float dx = Mathf.Max(Mathf.Abs(Vector3.Dot(d, Vector3.Cross(Vector3.up, f))) - HalfWidth, 0f);
+        float dz = Mathf.Max(Mathf.Abs(Vector3.Dot(d, f)) - HalfLength, 0f);
+        return Mathf.Sqrt(dx * dx + dz * dz) - RobotHalfWidth;
+    }
+
+    static float DistToSegment(Vector3 p, Vector3 a, Vector3 b)
+    {
+        Vector3 ab = b - a;
+        float t = ab.sqrMagnitude < 1e-6f ? 0f : Mathf.Clamp01(Vector3.Dot(p - a, ab) / ab.sqrMagnitude);
+        return (p - (a + ab * t)).magnitude;
     }
 
     void Update()
@@ -95,6 +158,7 @@ public class RescueVehicle : MonoBehaviour
         }
 
         if (Arrived || path.Count == 0) return;
+        if (_robot != null) _minGap = Mathf.Min(_minGap, GapTo(_robot.transform.position));
 
         Vector3 target = LaneTarget(_i);
         Vector3 to = target - transform.position;
@@ -102,11 +166,21 @@ public class RescueVehicle : MonoBehaviour
         bool last = _i == path.Count - 1;
         float brake = last ? Mathf.Clamp01(to.magnitude / 8f) : 1f;
         bool wasWaiting = Waiting;
-        Waiting = RobotAhead();
-        if (Waiting && !wasWaiting) Debug.Log($"[SAR] {name}: 앞에 로봇이 있어 정지");
+        Waiting = RobotInPath();
+        WaitTime = Waiting ? WaitTime + Time.deltaTime : 0f;
+        if (Waiting && !wasWaiting) Debug.Log($"[SAR] {name}: 경로에 로봇이 있어 정지");
         float wantSpeed = Waiting ? 0f : speed * Mathf.Max(brake, 0.15f);
-        _speedNow = Mathf.MoveTowards(_speedNow, wantSpeed, (Waiting ? 14f : 6f) * Time.deltaTime);
-        if (Waiting && _speedNow < 0.05f) return;
+        _speedNow = Mathf.MoveTowards(_speedNow, wantSpeed, (Waiting ? Decel : 6f) * Time.deltaTime);
+        if (Waiting && _speedNow < 0.05f)
+        {
+            // 조난자 가까이에서 로봇(조난자를 확인하느라 서 있음)에 막히면 여기 세우고 구조대원이 걸어간다
+            if (!Returning && WaitTime > 1.5f && RemainingDistance < earlyArriveDistance)
+            {
+                Debug.Log($"[SAR] {name}: 로봇이 길을 막고 있어 {RemainingDistance:0} m 앞에 정차");
+                Arrive();
+            }
+            return;
+        }
 
         if (to.magnitude < (last ? 0.6f : 1.5f))
         {
@@ -123,6 +197,8 @@ public class RescueVehicle : MonoBehaviour
     void Arrive()
     {
         Arrived = true;
+        Debug.Log($"[SAR] {name}: {(Returning ? "복귀" : "출동")} 중 로봇과 최소 간격 {_minGap:0.00} m{(_minGap <= 0f ? " (겹침!)" : "")}");
+        _minGap = float.MaxValue;
         if (Returning)
         {
             Debug.Log($"[SAR] {name}: 기지 도착");
