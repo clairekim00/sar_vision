@@ -106,7 +106,7 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템. 화면은 
   - 빈 장면 오탐도 0% → 12%
   - **기본 모델은 yolo11n.pt 유지**. 다음: 실사 사람 데이터(COCO)를 섞어 다시 학습해서 실사 성능을 지키면서 누운 사람 탐지를 올리기
   - 이 모델은 `models/sar_person_simonly.pt`로 보관 (비교용)
-- [~] **U6 2차: 합성 + 실사 섞어 학습** (2026-11-26 22:40 시작, 결과 미확인)
+- [x] **U6 2차: 합성 + 실사 섞어 학습** (2026-11-26 22:40 시작 → 22:48 epoch 5에서 중단 → 2026-11-27 14:35 완료, 평가는 아래 2026-11-27 진행 내용)
   - COCO val2017(5,000장) → 사람 라벨만: `data/coco_person/` 학습 2,943장(사람 없는 사진 550 포함) / 검증 350장
     (`python -m src.dataset --coco`, 처음 한 번 약 860 MB 다운로드 → `data/coco_dl/`)
   - `data/mix.yaml`: 학습 = 합성 1,980 + 실사 2,943 = 4,923장, 검증 = 합성 330 + 실사 350
@@ -171,6 +171,42 @@ U5 + U6 (누운·깔린 사람 탐지 개선)을 시작하기로 함. 아직 코
    (imgsz 960, epochs 30 정도, batch 자동) → `models/sar_person.pt`
 3. 비교: 기존 yolo11n vs 파인튜닝 모델 (검증 시드의 조난자 시점 이미지: 서 있음/누움/실내 탐지율)
 4. 선택: Mixamo 실사 사람 모델 (사용자가 받아야 함)
+
+### 2026-11-27 진행 내용
+
+- 2차 학습(합성 + 실사)이 2026-11-26 22:48에 **epoch 5/30 도중 끊김** (로그에 오류 없음 → PC·WSL이 꺼지면서 중단된 것으로 보임)
+  - 그 시점의 `models/sar_person.pt`는 아직 1차(합성만) 모델이었음 (`sar_person_simonly.pt`와 같은 파일)
+- `src/train.py`에 `--resume` 추가: `python main.py train --resume`
+  - `runs/train/sar_person/weights/last.pt`에서 이어서 학습, 데이터·epoch 등은 `runs/train/sar_person/args.yaml` 값 사용
+  - venv에 PyYAML이 없어서 `ultralytics.utils.YAML`로 읽음
+  - 4 epoch 가중치 백업: `runs/train/sar_person/weights/last_ep4_backup.pt`
+- epoch 5부터 다시 학습 (nohup, 로그 `logs/train_mix_run.log`, GPU 약 3.6 GB)
+  - 검증(합성 330 + 실사 350) mAP50: epoch 3 0.353 → 4 0.391 → 5 0.394 (1차의 합성만 검증 0.69와 직접 비교 불가)
+  - 끝나면 `models/sar_person.pt`가 새 모델로 바뀌고, 이전 것은 `sar_person.prev.pt`
+- 학습 중에는 PC를 끄거나 절전 모드로 두지 않기 (WSL이 멈추면 학습도 끊김)
+- 커밋 `2609087` (train `--resume`), `synthetic-finetune` 브랜치 push
+- 2차 학습 완료 (14:35, 30 epoch): 검증(합성 + 실사) mAP50 0.670 → `models/sar_person.pt`, 1차는 `sar_person.prev.pt`
+- 평가 (`logs/eval_20261127_145131.json`), conf 0.25:
+
+  | | yolo11n | 1차 합성만 | **2차 합성 + 실사** |
+  |---|---|---|---|
+  | 합성 검증 도시 AP50 | 0.211 | 0.685 | 0.644 |
+  | 합성 검증 재현율 | 12% | 60% | 53% |
+  | 합성 빈 장면 오탐 | 0% | 12% | 6% |
+  | 조난자 시점 (기본 도시 38장) | 39% | 92% | 92% |
+  | **실사 COCO 128 AP50** | **0.788** | 0.005 | **0.666** |
+  | 실사 재현율 / 정밀도 | 69% / 82% | 2% / 8% | 56% / 79% |
+
+  - 실사 섞기로 붕괴는 막음 (0.005 → 0.666), 조난자 시점 92%는 그대로. 단 **목표(실사 0.75 이상)에는 못 미침**
+  - 합성 쪽은 1차보다 조금 낮음: 특히 16 m 이상 먼 사람 38% → 28%, 엎드림 58% → 43%
+  - 누움·웅크림은 1차와 거의 같음 (LyingBack 75% → 72%, Curled 72% → 69%)
+- **파이프라인 기본 모델은 아직 yolo11n.pt 유지** (실사 성능이 떨어지므로). 다음 실험: backbone 고정(freeze=10) 또는 lr0 낮추기, 실사 비율 늘리기
+- Unity: Mixamo 사람 모델로 누운 조난자 (`Editor/SarMixamoHumans.cs`, SARVisionSim `3857ad7`, `synthetic-dataset` 브랜치 push)
+  - FBX는 `Assets/People/Mixamo/` (gitignore, 다른 PC에서는 다시 받기): TonicSeizure, StrokeShakingHead, Crawling (모두 X Bot 마네킹)
+  - 애니메이션 16개 시점을 정지 메시로 구워(`Assets/SARGenerated/Mixamo`) 뼈 위치로 자세 분류 → LyingBack 32, LyingFront 16 (Crawling은 기는 자세라 엄밀히는 엎드림이 아님), Curled 0
+  - 학습 데이터 생성 때 누운 조난자 절반을 Mixamo로 (`mixamo_share` 0.5). 기본 도시는 그대로 (메뉴 SAR > Options > Mixamo People in City, 기본 꺼짐)
+  - 따로 둔 난수(`ExtraRng`)를 써서 같은 시드면 도시 배치가 같음 (기본 도시에서 확인)
+  - 아직 Mixamo가 섞인 학습 데이터는 만들지 않음
 
 ### 다음에 할 일 (2026-11-26 밤 중단 지점)
 
