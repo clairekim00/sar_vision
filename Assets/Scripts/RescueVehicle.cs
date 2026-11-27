@@ -23,6 +23,9 @@ public class RescueVehicle : MonoBehaviour
     public const float HalfWidth = 1.1f, HalfLength = 2.45f;
     const float RobotHalfWidth = 0.6f, RobotHalfLength = 0.75f;
     const float Decel = 14f;                // 정지할 때 감속 (m/s²)
+    const float ResumeMargin = 0.6f;        // 다시 출발하려면 로봇이 이만큼 더 비켜야 함 (m)
+    const float ResumeDelay = 0.5f;         // 길이 비고 이만큼 지나야 출발 (초)
+    float _clearTime;
     public List<Vector3> path = new List<Vector3>();
     public Vector3 victim;
     public Action onArrived;                // 현장 도착 (구조대원 하차)
@@ -90,18 +93,18 @@ public class RescueVehicle : MonoBehaviour
     /// 앞으로 달릴 경로(정지 거리 + 여유) 위나 차체 앞쪽에 로봇이 있으면 true.
     /// 진행 방향 정면만 보면 교차로에서 돌 때나 로봇이 옆에서 들어올 때 놓쳐서 (2026-11-27 로봇과 겹침) 경로를 따라 검사한다.
     /// </summary>
-    bool RobotInPath()
+    bool RobotInPath(float extra)
     {
         if (_robot == null) return false;
         Vector3 rp = Flat(_robot.transform.position);
-        float reach = HalfWidth + RobotHalfWidth + clearance;  // 경로 중심선에서 이 안이면 부딪힘
+        float reach = HalfWidth + RobotHalfWidth + clearance + extra;  // 경로 중심선에서 이 안이면 부딪힘
 
         // 차체 바로 옆·앞 (옆에서 다가온 로봇)
         Vector3 d = rp - Flat(transform.position);
         Vector3 f = Flat(transform.forward).normalized;
         float ahead = Vector3.Dot(d, f);
         if (Mathf.Abs(Vector3.Dot(d, Vector3.Cross(Vector3.up, f))) < reach &&
-            ahead > -HalfLength && ahead < HalfLength + RobotHalfLength + 1.5f) return true;
+            ahead > -HalfLength && ahead < HalfLength + RobotHalfLength + 1.5f + extra) return true;
 
         // 앞으로 갈 경로
         float look = HalfLength + RobotHalfLength + _speedNow * _speedNow / (2f * Decel) + 4f;
@@ -166,7 +169,11 @@ public class RescueVehicle : MonoBehaviour
         bool last = _i == path.Count - 1;
         float brake = last ? Mathf.Clamp01(to.magnitude / 8f) : 1f;
         bool wasWaiting = Waiting;
-        Waiting = RobotInPath();
+        // 멈췄다가 다시 출발할 때는 로봇이 조금 더 멀어지고 0.5초 지나야 출발
+        // (경계에 걸친 로봇 때문에 매 프레임 섰다 갔다 하던 문제, 2026-11-27: 1초에 정지 250번)
+        bool blocked = RobotInPath(wasWaiting ? ResumeMargin : 0f);
+        _clearTime = blocked ? 0f : _clearTime + Time.deltaTime;
+        Waiting = blocked || (wasWaiting && _clearTime < ResumeDelay);
         WaitTime = Waiting ? WaitTime + Time.deltaTime : 0f;
         if (Waiting && !wasWaiting) Debug.Log($"[SAR] {name}: 경로에 로봇이 있어 정지");
         float wantSpeed = Waiting ? 0f : speed * Mathf.Max(brake, 0.15f);
