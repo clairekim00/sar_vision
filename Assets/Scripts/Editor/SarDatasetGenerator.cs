@@ -38,6 +38,7 @@ public static class SarDatasetGenerator
         public int framesPerSeed;
         public float victimDensity = 1.6f;
         public float emptyFraction = 0.15f;
+        public float mixamoShare = 0.5f;   // 누운 조난자 중 Mixamo 모델 비율 (Assets/People/Mixamo에 FBX가 있을 때)
     }
 
     const int W = 1280, H = 720;
@@ -113,6 +114,7 @@ public static class SarDatasetGenerator
             job.savedDrawer = urp.gpuResidentDrawerMode;
             urp.gpuResidentDrawerMode = GPUResidentDrawerMode.Disabled;
         }
+        SarHumanBuilder.MixamoShareOverride = cfg.mixamoShare;
         _job = job;
         EditorApplication.update += Tick;
         Debug.Log($"[SAR] 학습 데이터 생성 시작: 도시 {job.queue.Count}개 x {cfg.framesPerSeed}장 → {outDir}");
@@ -178,6 +180,7 @@ public static class SarDatasetGenerator
         job.meta?.Dispose();
         if (job.savedDrawer.HasValue && GraphicsSettings.currentRenderPipeline is UniversalRenderPipelineAsset urp)
             urp.gpuResidentDrawerMode = job.savedDrawer.Value;
+        SarHumanBuilder.MixamoShareOverride = null;
         WriteSummary(job, cancelled);
 
         var t = DateTime.Now - job.start;
@@ -198,6 +201,7 @@ public static class SarDatasetGenerator
         sb.Append($"  \"train_seeds\": [{string.Join(", ", job.cfg.trainSeeds)}],\n");
         sb.Append($"  \"val_seeds\": [{string.Join(", ", job.cfg.valSeeds)}],\n");
         sb.Append($"  \"frames_per_seed\": {job.cfg.framesPerSeed},\n");
+        sb.Append($"  \"mixamo_share\": {job.cfg.mixamoShare.ToString(System.Globalization.CultureInfo.InvariantCulture)},\n");
         sb.Append($"  \"image_size\": [{W}, {H}],\n");
         sb.Append("  \"splits\": {");
         bool first = true;

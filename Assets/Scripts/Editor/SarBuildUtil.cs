@@ -12,6 +12,8 @@ public static class SarBuildUtil
 
     static readonly Dictionary<string, Material> MatCache = new Dictionary<string, Material>();
     public static System.Random Rng = new System.Random(0);
+    // 선택 기능(Mixamo 사람 등)용 난수: Rng와 따로 두어 켜고 꺼도 같은 시드의 도시 배치가 바뀌지 않게
+    public static System.Random ExtraRng = new System.Random(1);
 
     public const string AssetDir = "Assets/SARAssets";   // tools/fetch_unity_assets.py 로 받은 실사 텍스처
 
@@ -21,6 +23,7 @@ public static class SarBuildUtil
     public static void Begin(int seed)
     {
         Rng = new System.Random(seed);
+        ExtraRng = new System.Random(seed * 31 + 7);
         MatCache.Clear();
         CubeCache.Clear();
         SphereCache.Clear();

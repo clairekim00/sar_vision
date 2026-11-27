@@ -1,7 +1,8 @@
 // 기본 도형으로 만든 사람(조난자). 관절 구조가 있어 자세를 바꿀 수 있다.
 // 루트 원점 = 발바닥, 정면 = +z, 오른쪽 = +x.
-// 나중에 Mixamo 같은 실제 사람 모델로 교체할 수 있도록 생성 로직을 따로 둔다.
+// 누운 자세는 일부를 Mixamo 사람 모델(SarMixamoHumans)로 바꿀 수 있다 (MixamoShare).
 
+using UnityEditor;
 using UnityEngine;
 using static SarBuildUtil;
 
@@ -38,7 +39,57 @@ public static class SarHumanBuilder
     static void Limb(Transform joint, float len, float radius, Material m, string name) =>
         Part(PrimitiveType.Capsule, joint, new Vector3(0, -len / 2, 0), new Vector3(radius * 2, len / 2, radius * 2), m, name);
 
+    // 누운 자세(LyingBack·LyingFront·Curled) 조난자 중 Mixamo 모델로 바꿀 비율.
+    // 학습 데이터 생성 중에는 SarDatasetGenerator가 정하고, 평소 도시는 메뉴 SAR > Options > Mixamo People in City
+    // (기본 꺼짐: 기본 도시 2024는 평가 기준이라 그대로 둠)
+    public static float? MixamoShareOverride;
+    const string MixamoPref = "SAR.MixamoInCity";
+    const float DefaultMixamoShare = 0.5f;
+    static float MixamoShare => MixamoShareOverride ?? (EditorPrefs.GetBool(MixamoPref, false) ? DefaultMixamoShare : 0f);
+
+    [MenuItem("SAR/Options/Mixamo People in City")]
+    static void ToggleMixamo() => EditorPrefs.SetBool(MixamoPref, !EditorPrefs.GetBool(MixamoPref, false));
+
+    [MenuItem("SAR/Options/Mixamo People in City", true)]
+    static bool ToggleMixamoCheck()
+    {
+        Menu.SetChecked("SAR/Options/Mixamo People in City", EditorPrefs.GetBool(MixamoPref, false));
+        return true;
+    }
+
     public static GameObject Build(int index, SarPose pose)
+    {
+        // 기본 도형 사람은 항상 만든다 (Rng를 같은 만큼 써서 도시의 나머지 배치가 Mixamo 사용 여부와 관계없이 같게)
+        var person = BuildPrimitive(index, pose);
+        bool lying = pose == SarPose.LyingBack || pose == SarPose.LyingFront || pose == SarPose.Curled;
+        if (!lying || MixamoShare <= 0f || ExtraRng.NextDouble() >= MixamoShare || !SarMixamoHumans.Available(pose))
+            return person;
+        Object.DestroyImmediate(person);
+        return BuildMixamo(index, pose, SarMixamoHumans.Pick(pose, ExtraRng));
+    }
+
+    static GameObject BuildMixamo(int index, SarPose pose, SarMixamoHumans.Sample sample)
+    {
+        var r = ExtraRng;
+        int ti = r.Next(TopColors.Length), pi = r.Next(PantsColors.Length), dust = r.Next(3);
+        // 서브메시 0 = 몸 표면 (옷 색), 나머지 = 관절 등 (바지 색)
+        var mats = new Material[sample.mesh.subMeshCount];
+        for (int k = 0; k < mats.Length; k++)
+            mats[k] = k == 0 ? Mat($"Top{ti}_d{dust}", Dusty(TopColors[ti], dust * 0.2f), 0.15f)
+                             : Mat($"Pants{pi}_d{dust}", Dusty(PantsColors[pi], dust * 0.2f), 0.1f);
+
+        var root = new GameObject($"Person_{index:00}_{pose}_Mixamo");
+        var body = new GameObject("Body");
+        body.transform.SetParent(root.transform, false);
+        body.AddComponent<MeshFilter>().sharedMesh = sample.mesh;
+        body.AddComponent<MeshRenderer>().sharedMaterials = mats;
+        body.AddComponent<MeshCollider>().sharedMesh = sample.mesh;   // 깊이 센서 광선이 실제 몸 모양에 맞게
+        body.layer = SurvivorTracker.VictimLayer;
+        body.transform.localScale = Vector3.one * (0.92f + (float)r.NextDouble() * 0.16f);
+        return root;
+    }
+
+    static GameObject BuildPrimitive(int index, SarPose pose)
     {
         int si = Rng.Next(SkinTones.Length), ti = Rng.Next(TopColors.Length);
         int pi = Rng.Next(PantsColors.Length), hi = Rng.Next(HairColors.Length);
