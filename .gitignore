@@ -13,6 +13,7 @@ data/videos/*
 data/sim/
 data/coco128/
 data/coco_person/
+data/coco_person_extra/
 data/coco_dl/
 data/mix.yaml
 captures/*
