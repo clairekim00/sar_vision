@@ -33,7 +33,10 @@ RUNS_DIR = ROOT_DIR / "runs"            # ultralytics 학습 결과
 UNITY_PROJECT_DIR = Path(os.environ.get("SAR_UNITY_DIR", "/mnt/c/sar_vision unity/SARVisionSim"))
 UNITY_BRIDGE_DIR = UNITY_PROJECT_DIR / "SARBridge"
 
-FINETUNED_MODEL = "sar_person.pt"       # 합성 데이터로 파인튜닝한 모델 (models/)
+FINETUNED_MODEL = "sar_person.pt"       # python main.py train 의 기본 출력 (models/)
+BASE_MODEL = "yolo11n.pt"               # COCO 사전학습 모델 (파인튜닝의 시작점, 비교 기준)
+# 파이프라인 기본 모델 (2026-11-29): 합성 + 실사 9,423장, backbone 고정 → 실사 AP50 0.756, 조난자 시점 92%
+DEFAULT_MODEL = "sar_person_real4k.pt"
 
 _RUNTIME_DIRS = (MODELS_DIR, IMAGES_DIR, LABELS_DIR, VIDEOS_DIR, CAPTURES_DIR, LOGS_DIR)
 
@@ -44,7 +47,7 @@ PERSON_CLASS_ID = 0
 @dataclass
 class Settings:
     # 모델
-    model: str = "yolo11n.pt"          # models/ 안의 파일명 또는 경로. 없으면 ultralytics가 자동 다운로드
+    model: str = DEFAULT_MODEL         # models/ 안의 파일명 또는 경로. 없으면 ultralytics가 자동 다운로드
     device: str = "auto"                # "auto" | "cpu" | "cuda" | "cuda:0" ...
     imgsz: int = 960                   # 960: 멀리 있는 작은 사람 탐지가 640보다 좋음 (비교 2026-11-24)
     conf: float = 0.15                  # 탐지 전송 임계값. Unity: 0.15~ 의심 지점(가까이 가서 확인), 0.35~ 탐지(가까우면 0.25~), 4번 이상이면 확정
@@ -67,10 +70,15 @@ class Settings:
     @property
     def model_path(self) -> Path:
         """절대경로·존재하는 경로는 그대로, 그 외에는 models/ 아래 경로.
-        models/에 파일이 없으면 ultralytics가 그 위치로 자동 다운로드한다."""
+        models/에 파일이 없으면 ultralytics가 그 위치로 자동 다운로드한다.
+        기본 모델(파인튜닝 결과)은 git에 없으므로, 이 PC에 없으면 BASE_MODEL로 대신한다."""
         p = Path(self.model)
         if p.is_absolute() or p.exists():
             return p
+        if self.model == DEFAULT_MODEL and not (MODELS_DIR / p).exists():
+            logging.getLogger(__name__).warning(
+                "기본 모델 %s 가 models/에 없어 %s 로 실행합니다 (학습: python main.py train ...)", DEFAULT_MODEL, BASE_MODEL)
+            return MODELS_DIR / BASE_MODEL
         return MODELS_DIR / p
 
     @classmethod

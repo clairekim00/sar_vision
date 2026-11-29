@@ -270,6 +270,11 @@ U5 + U6 (누운·깔린 사람 탐지 개선)을 시작하기로 함. 아직 코
   - 다음: 파이프라인 기본 모델을 `sar_person_real4k.pt`로 바꾸고 Unity 주행으로 확인
     → 그다음 로봇이 사람을 보고도 지나치는 문제, 누운 조난자 위치 16 m 오차
   - 깔린 사람이 약해진 것은 Unity 주행에서 다시 확인 (필요하면 Mixamo + 깔림 장면을 늘린 합성 데이터로 보강)
+- **파이프라인 기본 모델 변경**: `yolo11n.pt` → `sar_person_real4k.pt` (`src/config.py`의 `DEFAULT_MODEL`)
+  - `models/`는 git 제외 → 다른 PC 등 파일이 없으면 경고 후 `yolo11n.pt`로 실행 (`BASE_MODEL`)
+  - `python main.py eval` 기본 비교도 yolo11n vs `sar_person_real4k.pt`
+  - 이전 모델로 실행: `SAR_MODEL=yolo11n.pt python main.py`
+  - 다음: Unity 주행으로 확인 (아직 안 함)
 
 ### 다음에 할 일 (2026-11-26 밤 중단 지점)
 

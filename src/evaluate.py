@@ -12,7 +12,7 @@
 결과: 표를 출력하고 logs/eval_<시각>.json 으로 저장한다.
 
 단독 실행:
-    python -m src.evaluate                                  # yolo11n.pt vs sar_person.pt
+    python -m src.evaluate                                  # yolo11n.pt vs 기본 모델(sar_person_real4k.pt)
     python -m src.evaluate --models yolo11n.pt yolo11s.pt sar_person.pt --conf 0.25
     python -m src.evaluate --skip-real                      # 실사 시험 생략 (오프라인)
 """
@@ -29,7 +29,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.config import FINETUNED_MODEL, LOGS_DIR, MODELS_DIR, REAL_DIR, SIM_DIR, UNITY_BRIDGE_DIR, Settings, get_logger
+from src.config import BASE_MODEL, DEFAULT_MODEL, FINETUNED_MODEL, LOGS_DIR, MODELS_DIR, REAL_DIR, SIM_DIR, UNITY_BRIDGE_DIR, Settings, get_logger
 from src.dataset import load_meta
 from src.detector import Detector
 
@@ -246,7 +246,7 @@ def run(models: list[str], conf: float = 0.25, skip_real: bool = False, skip_vie
     report: dict = {"time": datetime.now().isoformat(timespec="seconds"), "conf": conf, "iou": IOU_MATCH, "models": {}}
     for name in models:
         path = Path(name) if Path(name).exists() else MODELS_DIR / name
-        if not path.exists() and name == FINETUNED_MODEL:
+        if not path.exists() and name in (FINETUNED_MODEL, DEFAULT_MODEL):
             log.warning("%s 가 없어 건너뜁니다 (학습 전)", name)
             continue
         log.info("── %s 평가 중", name)
@@ -326,7 +326,7 @@ if __name__ == "__main__":
     from src.config import setup_logging
 
     ap = argparse.ArgumentParser(description="기본 YOLO vs 파인튜닝 모델 비교")
-    ap.add_argument("--models", nargs="+", default=["yolo11n.pt", FINETUNED_MODEL])
+    ap.add_argument("--models", nargs="+", default=[BASE_MODEL, DEFAULT_MODEL])
     ap.add_argument("--conf", type=float, default=0.25, help="재현율·정밀도를 볼 운영 임계값")
     ap.add_argument("--skip-real", action="store_true", help="실사(COCO 128) 시험 생략")
     ap.add_argument("--skip-views", action="store_true", help="조난자 시점 시험 생략")

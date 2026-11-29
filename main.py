@@ -4,9 +4,9 @@
     python main.py run --source data/videos/a.mp4 --seconds 60
     python main.py data            # Unity 합성 데이터 가져오기·검사·미리보기
     python main.py train           # 합성 데이터로 파인튜닝 → models/sar_person.pt
-    python main.py eval            # 기본 yolo11n vs 파인튜닝 모델 비교
+    python main.py eval            # yolo11n vs 파이프라인 기본 모델(sar_person_real4k.pt) 비교
 
-파인튜닝 모델로 실행:  SAR_MODEL=sar_person.pt python main.py   (또는 --model sar_person.pt)
+다른 모델로 실행:  SAR_MODEL=yolo11n.pt python main.py   (또는 --model yolo11n.pt)
 """
 
 from __future__ import annotations
@@ -14,7 +14,7 @@ from __future__ import annotations
 import argparse
 from pathlib import Path
 
-from src.config import FINETUNED_MODEL, UNITY_BRIDGE_DIR, Settings, setup_logging
+from src.config import BASE_MODEL, DEFAULT_MODEL, UNITY_BRIDGE_DIR, Settings, setup_logging
 
 
 def cmd_run(args, settings: Settings) -> None:
@@ -59,7 +59,7 @@ def main() -> None:
 
     p = sub.add_parser("run", help="탐지 파이프라인 (기본)")
     p.add_argument("--source", help=f"입력 (기본 {settings.source}): unity, 영상 경로, 웹캠 번호, rtsp://")
-    p.add_argument("--model", help=f"모델 (기본 {settings.model}), 예: {FINETUNED_MODEL}")
+    p.add_argument("--model", help=f"모델 (기본 {settings.model}), 예: {BASE_MODEL}")
     p.add_argument("--conf", type=float, help=f"탐지 임계값 (기본 {settings.conf})")
     p.add_argument("--seconds", type=float, help="이 시간 후 종료")
     p.set_defaults(func=cmd_run)
@@ -77,7 +77,7 @@ def main() -> None:
     p.set_defaults(func=cmd_train)
 
     p = sub.add_parser("eval", help="모델 비교 평가")
-    p.add_argument("--models", nargs="+", default=["yolo11n.pt", FINETUNED_MODEL])
+    p.add_argument("--models", nargs="+", default=[BASE_MODEL, DEFAULT_MODEL])
     p.add_argument("--conf", type=float, default=0.25)
     p.add_argument("--skip-real", action="store_true")
     p.add_argument("--skip-views", action="store_true")
