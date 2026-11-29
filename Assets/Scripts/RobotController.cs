@@ -20,7 +20,6 @@ public class RobotController : MonoBehaviour
     [Header("주행")]
     public bool autopilot = true;
     public float speed = 1.2f;              // m/s (천천히 꼼꼼하게)
-    public float fastMultiplier = 3f;
     public float turnSpeed = 70f;           // 도/초
     public Vector3[] waypoints;             // (예비) 도로 순찰 경로 — explore가 꺼져 있을 때 사용
 
@@ -44,7 +43,6 @@ public class RobotController : MonoBehaviour
     public bool scan = true;
     public float scanSpeed = 20f;           // 도/초 — 한 바퀴 18초
     [Range(-30f, 60f)] public float tiltAngle = 4f;    // 아래로 숙인 각도
-    public float lookSensitivity = 0.2f;
     public Light spotlight;
 
     [Header("표시")]
@@ -98,6 +96,7 @@ public class RobotController : MonoBehaviour
     readonly List<bool> _interior = new List<bool>();
     bool _investigating;
     Vector3 _invTarget;
+    readonly System.Collections.Generic.List<(Vector3 pos, float time)> _lowConfVisited = new System.Collections.Generic.List<(Vector3, float)>();
     float _invUntil, _nextInvestigate, _dwellUntil;
     List<Vector3> _path = new List<Vector3>();
     int _pathIdx, _goal = -1;
@@ -236,17 +235,57 @@ public class RobotController : MonoBehaviour
         return false;
     }
 
-    bool BodyBlocked(Vector3 p, float yaw) =>
-        Physics.CheckBox(p + Vector3.up * 1.0f, new Vector3(0.5f, 0.45f, 0.72f), Quaternion.Euler(0, yaw, 0), ~0, QueryTriggerInteraction.Ignore);
+    static readonly Vector3 BodyHalf = new Vector3(0.5f, 0.45f, 0.72f);   // 차체 검사 상자 (바닥에서 0.55~1.45 m: 낮은 잔해는 타고 넘음)
+    readonly Collider[] _hitsNew = new Collider[16], _hitsCur = new Collider[16];
+
+    /// <summary>
+    /// p로 움직이면 단단한 물체(벽·기둥·차·큰 잔해·사람)에 부딪히는지. hit = 부딪힌 물체.
+    /// 지금 이미 겹쳐 있는 물체는 '빠져나가는 방향'으로만 움직일 수 있다
+    /// (예전에는 지금 위치가 겹쳐 있으면 검사를 건너뛰어서, 잔해 조각에 걸린 채 벽을 통과할 수 있었음).
+    /// 잔해 더미(오목한 메시 충돌체)는 지면으로 보고 타고 넘는다 (높이는 Ground()가 처리).
+    /// </summary>
+    bool BodyBlocked(Vector3 p, float yaw, out Collider hit)
+    {
+        hit = null;
+        var rot = Quaternion.Euler(0, yaw, 0);
+        Vector3 cNew = p + Vector3.up * 1.0f, cCur = transform.position + Vector3.up * 1.0f;
+        int nNew = Physics.OverlapBoxNonAlloc(cNew, BodyHalf, _hitsNew, rot, ~0, QueryTriggerInteraction.Ignore);
+        if (nNew == 0) return false;
+        int nCur = Physics.OverlapBoxNonAlloc(cCur, BodyHalf, _hitsCur, rot, ~0, QueryTriggerInteraction.Ignore);
+        Vector3 move = cNew - cCur;
+        for (int i = 0; i < nNew; i++)
+        {
+            var c = _hitsNew[i];
+            if (c is MeshCollider mc && !mc.convex) continue;          // 잔해 더미 = 지면
+            bool already = false;
+            for (int j = 0; j < nCur; j++) if (_hitsCur[j] == c) { already = true; break; }
+            if (!already) { hit = c; return true; }                     // 새로 닿음 → 부딪힘
+            // 이미 겹친 물체: 그 물체 쪽으로 더 들어가면 막고, 멀어지는 쪽은 허용
+            Vector3 toward = c.ClosestPoint(cCur) - cCur;
+            if (toward.sqrMagnitude < 1e-6f) toward = c.bounds.center - cCur;   // 중심이 물체 안이면 물체 중심 쪽
+            toward.y = 0;
+            if (Vector3.Dot(move, toward) > 0f) { hit = c; return true; }
+        }
+        return false;
+    }
+
+    // 부딪힌 느낌: 살짝 튕겨 나오고 차체가 앞뒤로 덜컹
+    float _bump, _bumpDir, _lastBumpLog;
 
     /// <summary>
     /// 애매하게 탐지된 지점을 가까이 가서 확인한다: target에서 2.5~5.5 m 떨어진 갈 수 있는 칸으로 이동 후 바라봄.
     /// 이미 확인 중이거나 최근에 확인했으면 false.
     /// </summary>
-    public bool Investigate(Vector3 target)
+    public bool Investigate(Vector3 target, bool lowConf = false)
     {
         if (!autopilot || Grid == null || _investigating || Focusing || Time.time < _nextInvestigate) return false;
         if ((Flat(target) - Flat(transform.position)).magnitude < 4.5f) return false; // 이미 충분히 가까움
+        // 신뢰도 낮은 탐지로 이미 확인하러 갔던 곳(4 m, 150초)은 다시 가지 않음
+        // (2026-11-29: 같은 잔해·불빛을 보러 55번 넘게 왔다 갔다 해서 한 바퀴를 30분 넘게 못 끝냄)
+        _lowConfVisited.RemoveAll(v => Time.time - v.time > 150f);
+        if (lowConf)
+            foreach (var v in _lowConfVisited)
+                if ((Flat(v.pos) - Flat(target)).magnitude < 4f) return false;
 
         var start = Grid.CellOf(transform.position);
         if (!Grid.NearestFree(start, 6, out start)) return false;
@@ -272,7 +311,8 @@ public class RobotController : MonoBehaviour
         _invTarget = target;
         _investigating = true;
         _invUntil = Time.time + 40f;
-        Debug.Log($"[SAR] 의심 지점 확인하러 이동: {LatLonText(target)} (경로 {_path.Count} m)");
+        if (lowConf) _lowConfVisited.Add((target, Time.time));
+        Debug.Log($"[SAR] 의심 지점 확인하러 이동: {LatLonText(target)} (경로 {_path.Count} m{(lowConf ? ", 낮은 신뢰도" : "")})");
         return true;
     }
 
@@ -320,23 +360,16 @@ public class RobotController : MonoBehaviour
     // ───────────────────────── 매 프레임 ─────────────────────────
     void Update()
     {
-        var kb = Keyboard.current;
-        var mouse = Mouse.current;
+        // 수동 조작 없음 (2026-11-29): 로봇은 스스로 탐색하고 사람을 찾아 확인한다.
+        // 화면 키(V 시점·Tab 구조대·M 지도)는 FollowCamera·SurvivorTracker에서 처리.
         float dt = Time.deltaTime;
-
-        if (kb != null)
-        {
-            if (kb.pKey.wasPressedThisFrame) autopilot = !autopilot;
-            if (kb.cKey.wasPressedThisFrame) scan = !scan;
-            if (kb.fKey.wasPressedThisFrame && spotlight != null) spotlight.enabled = !spotlight.enabled;
-        }
 
         if (explore) MarkVisited();
 
         // ── 주행 목표 ──
         float targetSpeed = 0f;
         Yielding = false;
-        float spd = speed * (kb != null && kb.leftShiftKey.isPressed ? fastMultiplier : 1f);
+        float spd = speed;
         Vector3? steerTo = null;
 
         if (Focusing || Dwelling)
@@ -362,13 +395,6 @@ public class RobotController : MonoBehaviour
             if ((Flat(waypoints[_wp]) - Flat(transform.position)).magnitude < 1.5f) _wp = (_wp + 1) % waypoints.Length;
             steerTo = waypoints[_wp];
             targetSpeed = spd;
-        }
-        else if (kb != null)
-        {
-            if (kb.wKey.isPressed) targetSpeed += spd;
-            if (kb.sKey.isPressed) targetSpeed -= spd * 0.6f;
-            if (kb.aKey.isPressed) _yaw -= turnSpeed * dt;
-            if (kb.dKey.isPressed) _yaw += turnSpeed * dt;
         }
 
         // 구급차 양보
@@ -433,11 +459,25 @@ public class RobotController : MonoBehaviour
         // 충돌: 벽을 뚫고 지나가지 않도록, 새 위치가 막히면 제자리 (경로 재계획은 끼임 감지가 처리)
         // 구급차 차체 안으로는 들어가지 않음 (구급차에는 충돌체가 없어서 따로 검사)
         bool hitAmbulance = AmbulanceBlocked(pos) && !AmbulanceBlocked(transform.position);
-        if (Mathf.Abs(_speedNow) > 0.01f && (hitAmbulance || BodyBlocked(pos, _yaw) && !BodyBlocked(transform.position, _yaw)))
+        Collider hitCol = null;
+        if (Mathf.Abs(_speedNow) > 0.01f && (hitAmbulance || BodyBlocked(pos, _yaw, out hitCol)))
         {
             pos = transform.position;
-            _speedNow = 0f;
-            _blockedTime += dt;
+            // 어느 정도 속도로 닿았으면 '쿵': 반대로 살짝 밀려나고 차체가 덜컹 (멈춰 있다 다시 미는 건 제외)
+            if (Mathf.Abs(_speedNow) > 0.25f)
+            {
+                _bump = 1f;
+                _bumpDir = Mathf.Sign(_speedNow);
+                _speedNow = -_bumpDir * Mathf.Min(0.35f, Mathf.Abs(_speedNow) * 0.3f);
+                if (Time.time - _lastBumpLog > 2f)
+                {
+                    _lastBumpLog = Time.time;
+                    Debug.Log($"[SAR] 로봇 충돌: {(hitAmbulance ? "구급차" : hitCol != null ? hitCol.name : "?")} (위치 {transform.position.x:F1}, {transform.position.z:F1})");
+                }
+            }
+            else _speedNow = 0f;
+            // 튕겨 나온 뒤 다시 같은 곳에 부딪히는 반복도 '막힘'으로 셈 (한 번 부딪힐 때마다 0.5초)
+            _blockedTime += _bump == 1f ? 0.5f : dt;
             if (_blockedTime > 1.5f)
             {
                 _blockedTime = 0f;
@@ -448,7 +488,7 @@ public class RobotController : MonoBehaviour
                 _path.Clear();
             }
         }
-        else _blockedTime = 0f;
+        else _blockedTime = Mathf.Max(0f, _blockedTime - dt * 0.3f);   // 바로 0으로 두지 않음 (쿵-후진-쿵 반복 감지)
 
         // ── 지면 따라가기: 양쪽 궤도의 앞·뒤 4점에서 높이를 재서 차체 높이·기울기 결정 ──
         Vector3 right = Vector3.Cross(Vector3.up, fwd);
@@ -463,19 +503,19 @@ public class RobotController : MonoBehaviour
         pos.y = Mathf.Lerp(transform.position.y, targetY, 1f - Mathf.Exp(-k * dt));
 
         float pitch = Mathf.Atan2(hB - hF, halfLen * 2f) * Mathf.Rad2Deg;
+        if (_bump > 0f)
+        {
+            // 충돌 순간 진행 방향으로 앞이 숙여졌다가 흔들리며 가라앉음 (약 0.5초)
+            _bump = Mathf.MoveTowards(_bump, 0f, dt / 0.5f);
+            float e = 1f - _bump;
+            pitch += _bumpDir * 6f * _bump * Mathf.Cos(e * Mathf.PI * 3f);
+        }
         float roll = Mathf.Atan2(hL - hR, halfW * 2f) * Mathf.Rad2Deg;
         var targetRot = Quaternion.Euler(Mathf.Clamp(pitch, -35, 35), _yaw, Mathf.Clamp(roll, -30, 30));
         transform.SetPositionAndRotation(pos, Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-12f * dt)));
 
         // ── 센서 헤드: 천천히 360° 회전 ──
-        if (mouse != null && mouse.rightButton.isPressed)
-        {
-            Vector2 d = mouse.delta.ReadValue();
-            scan = false;
-            _panAngle = Mathf.DeltaAngle(0, _panAngle + d.x * lookSensitivity);
-            tiltAngle = Mathf.Clamp(tiltAngle - d.y * lookSensitivity, -30f, 60f);
-        }
-        else if (Focusing && pan != null)
+        if (Focusing && pan != null)
         {
             Vector3 local = transform.InverseTransformPoint(_focusPoint);
             float want = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
@@ -539,6 +579,6 @@ public class RobotController : MonoBehaviour
         GUI.Label(new Rect(18, 54, 420, 22), $"Location : {LatLonText(transform.position)}   방향 {heading:000}°");
         float pct = _viewpoints.Count > 0 ? 100f * VisitedCount / _viewpoints.Count : 0f;
         GUI.Label(new Rect(18, 74, 420, 22), $"탐색 {VisitedCount}/{_viewpoints.Count} ({pct:0}%)  건물 안 {InteriorVisited}/{InteriorCount}{(Rounds > 0 ? $"  {Rounds + 1}회차" : "")}  {_speedNow:0.0} m/s");
-        GUI.Label(new Rect(18, 98, 420, 40), "P 자동/수동  WASD 주행  C 헤드 회전  F 조명  V 시점  Tab 구조대\n우클릭 드래그: 헤드 조작   Shift: 빠르게");
+        GUI.Label(new Rect(18, 98, 420, 40), "자동 탐색 전용 (수동 조작 없음)\nV 시점  Tab 구조대  M 지도");
     }
 }

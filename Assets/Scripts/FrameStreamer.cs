@@ -179,7 +179,10 @@ public class FrameStreamer : MonoBehaviour
     {
         _readbackPending = false;
         if (req.hasError || !_running) return;
+        // 크기가 다른 버퍼는 버림 — JPG 인코더가 버퍼 끝을 넘어 읽으면 에디터가 통째로 죽음 (2026-11-29 시작 직후 크래시)
+        if (req.width != width || req.height != height || req.layerCount != 1) return;
         var data = req.GetData<byte>().ToArray();
+        if (data.Length != width * height * 4) return;
         lock (_rawLock) { _latestRaw = data; _latestRawId = id; }
         _wake.Set();
     }
@@ -237,7 +240,7 @@ public class FrameStreamer : MonoBehaviour
 
                         byte[] raw; int id;
                         lock (_rawLock) { raw = _latestRaw; id = _latestRawId; _latestRaw = null; }
-                        if (raw == null) continue;
+                        if (raw == null || raw.Length != width * height * 4) continue;
 
                         // 백그라운드 스레드에서 인코딩 (EncodeArrayToJPG는 스레드 안전)
                         byte[] jpg = ImageConversion.EncodeArrayToJPG(

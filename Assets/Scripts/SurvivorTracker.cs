@@ -8,6 +8,7 @@
 using System.Collections.Generic;
 using System.Globalization;
 using UnityEngine;
+using UnityEngine.InputSystem;
 
 public class SurvivorTracker : MonoBehaviour
 {
@@ -24,12 +25,20 @@ public class SurvivorTracker : MonoBehaviour
     public float closeConf = 0.25f;        // 6 m 안에서는 이 정도면 탐지로 인정 (가까이 보면 오탐이 적음)
     public float closeRange = 6.5f;
     public float candidateConf = 0.15f;     // 이보다 높으면 '의심 지점' → 로봇이 가까이 가서 확인
-    public float sameSurvivorRadius = 5f;  // 이미 확정된 생존자 근처면 같은 사람으로 봄
+    // 2026-11-29: 5 → 2 m, 4 → 2 m. 깊이 센서 위치가 정확(정답과 0.0 m)하므로 사람 한 명 크기로.
+    // 넓으면 팔 든 사람 바로 뒤에 누운 사람이 '이미 찾은 사람'으로 묻혀 지나침 (누운 사람은 머리~발 1.8 m라 2 m)
+    public float sameSurvivorRadius = 2f;  // 이미 확정된 생존자 근처면 같은 사람으로 봄
     public float confirmMaxRange = 20f;    // 이보다 멀면 확정하지 않고 다가가서 확인
     public float confirmMinBoxPx = 40f;    // 박스가 이보다 작으면(멀리 있는 작은 점) 다가가서 확인
     public float holdSeconds = 3f;         // 탐지되면 멈춰서 기다리는 시간
     public int maxHolds = 4;
-    public float mergeRadius = 4f;
+    public float mergeRadius = 2f;
+    public float rescuerRadius = 1.5f;     // 구조대원·들것·부축받는 조난자 주변은 탐지에서 제외 (예전 4 m)
+    // 불빛 오탐 대책 (2026-11-29: 잔해 아래 불빛 하나가 5번 '생존자'로 확정됨)
+    public float uncertainRadius = 5f;     // 깊이 센서가 박스 안 물체 표면을 못 찾아 바닥 기준으로 잡은 위치는 오차가 커서 넓게 묶음
+    public float confirmPeakConf = 0.5f;   // 확정하려면 한 번은 이 신뢰도 이상 (정탐 70건 모두 0.50 이상, 오탐 일부는 0.31~0.49)
+    public float falseSpotRadius = 4f;     // 구조대가 '조난자 없음'이라고 확인한 자리 주변은
+    public float falseSpotSeconds = 180f;  //   이 시간 동안 다시 확정하지 않음
     public int confirmHits = 4;
     public float minRange = 2.5f;          // 너무 가까운 물체(로봇 옆 잔해 등)는 제외
     public float minSize = 0.2f;           // 발·손만 보이는 경우도 허용          // 박스를 실제 크기(m)로 환산했을 때 사람 크기 범위
@@ -45,6 +54,8 @@ public class SurvivorTracker : MonoBehaviour
 
     [Header("미니맵 (월드 범위)")]
     public float mapHalfSize = 110f;
+    public bool showMiniMap = true;         // M 키로 켜고 끔
+    public float miniMapSize = 150f;        // 미니맵 한 변 (px). 2026-11-29: 260 → 150 (화면을 덜 가리게)
     public float[] streetLines = { -87f, -29f, 29f, 87f };
     public float streetWidth = 14f;
 
@@ -132,9 +143,11 @@ public class SurvivorTracker : MonoBehaviour
 
             float robotDist = robot != null ? Vector3.Distance(Flat(robot.transform.position), Flat(hit.point)) : 99f;
             if (NearRescuer(hit.point)) continue;                       // 구조대원은 제외
+            if (NearFalseSpot(hit.point)) { Rejected++; continue; }     // 구조대가 '없음'이라고 확인한 자리
+            float radius = found ? sameSurvivorRadius : uncertainRadius;
 
             // 이미 확정된 생존자 → 다시 확인하러 가지 않고 위치·신뢰도만 갱신
-            var known = ConfirmedNear(hit.point);
+            var known = ConfirmedNear(hit.point, radius);
             if (known != null)
             {
                 known.lastSeen = Time.time;
@@ -147,7 +160,7 @@ public class SurvivorTracker : MonoBehaviour
             if (tooFar)
             {
                 // 'person'이 보이면 그쪽으로 다가가서 확인
-                if (d.conf >= candidateConf && robot != null) robot.Investigate(hit.point);
+                if (d.conf >= candidateConf && robot != null) robot.Investigate(hit.point, lowConf: d.conf < minConf);
                 continue;
             }
 
@@ -155,7 +168,7 @@ public class SurvivorTracker : MonoBehaviour
             if (d.conf >= need)
             {
                 any = true;
-                var tr = AddObservation(hit.point, d.conf);
+                var tr = AddObservation(hit.point, d.conf, radius);
                 if (tr != null && !tr.confirmed && robot != null)
                 {
                     // 빨간 박스 → 3~4 m까지 다가가고, 가까우면 멈춰서 기다리며 계속 확인
@@ -165,7 +178,7 @@ public class SurvivorTracker : MonoBehaviour
             }
             else if (robot != null && robotDist > 4.5f)
             {
-                robot.Investigate(hit.point);                           // 신뢰도가 낮아도 'person'이면 다가가 봄
+                robot.Investigate(hit.point, lowConf: true);           // 신뢰도가 낮아도 'person'이면 다가가 봄
             }
             else
             {
@@ -182,19 +195,37 @@ public class SurvivorTracker : MonoBehaviour
     readonly List<(Vector3 pos, float time)> _investigated = new List<(Vector3, float)>();
     public int CandidateRequests { get; private set; }
 
-    Survivor ConfirmedNear(Vector3 p)
+    /// <summary>
+    /// p 근처의 확정된 생존자. 이미 구급차에 태워 옮긴(이송 중·완료) 사람은 그 자리에 없으므로 제외
+    /// (예전: 옮긴 뒤에도 그 자리 5 m가 계속 '찾은 곳'이라 근처의 다른 사람을 지나침).
+    /// </summary>
+    Survivor ConfirmedNear(Vector3 p, float radius = -1f)
     {
+        if (radius < 0f) radius = sameSurvivorRadius;
         foreach (var s in _confirmed)
-            if (Vector3.Distance(Flat(s.pos), Flat(p)) < sameSurvivorRadius) return s;
+            if (StillThere(s) && Vector3.Distance(Flat(s.pos), Flat(p)) < radius) return s;
         return null;
     }
+
+    // 구조대가 가서 '조난자 없음'을 확인한 자리 (오탐) — 같은 불빛·잔해를 반복해서 확정하지 않게
+    readonly List<(Vector3 pos, float time)> _falseSpots = new List<(Vector3, float)>();
+
+    bool NearFalseSpot(Vector3 p)
+    {
+        _falseSpots.RemoveAll(f => Time.time - f.time > falseSpotSeconds);
+        foreach (var f in _falseSpots)
+            if (Vector3.Distance(Flat(f.pos), Flat(p)) < falseSpotRadius) return true;
+        return false;
+    }
+
+    static bool StillThere(Survivor s) => s.stage != Stage.Evacuating && s.stage != Stage.Done;
 
     bool NearRescuer(Vector3 p)
     {
         foreach (var t in RescueVehicle.Rescuers)
-            if (t != null && Vector3.Distance(Flat(t.position), Flat(p)) < 4f) return true;
+            if (t != null && t.gameObject.activeInHierarchy && Vector3.Distance(Flat(t.position), Flat(p)) < rescuerRadius) return true;
         foreach (var v in RescueVehicle.All)
-            if (v != null && Vector3.Distance(Flat(v.transform.position), Flat(p)) < 4f) return true;
+            if (v != null && v.Overlaps(p, 1f, 1f)) return true;
         return false;
     }
 
@@ -202,11 +233,10 @@ public class SurvivorTracker : MonoBehaviour
     {
         float now = Time.time;
         _candidates.RemoveAll(c => now - c.last > 4f);
-        foreach (var s in _confirmed)
-            if (Vector3.Distance(Flat(s.pos), Flat(p)) < sameSurvivorRadius) return;
+        if (ConfirmedNear(p) != null) return;
         _investigated.RemoveAll(c => now - c.time > 90f);
         foreach (var c in _investigated)
-            if (Vector3.Distance(Flat(c.pos), Flat(p)) < 6f) return;
+            if (Vector3.Distance(Flat(c.pos), Flat(p)) < 3f) return;     // 예전 6 m
 
         int idx = _candidates.FindIndex(c => Vector3.Distance(Flat(c.pos), Flat(p)) < mergeRadius);
         (Vector3 pos, int count, float last) cand;
@@ -228,7 +258,7 @@ public class SurvivorTracker : MonoBehaviour
             _investigated.Add((cand.pos, now));
             _candidates.RemoveAt(idx);
         }
-        else if (cand.count >= needCount && robot != null && robot.Investigate(cand.pos))
+        else if (cand.count >= needCount && robot != null && robot.Investigate(cand.pos, lowConf: true))
         {
             CandidateRequests++;
             _investigated.Add((cand.pos, now));
@@ -236,20 +266,20 @@ public class SurvivorTracker : MonoBehaviour
         }
     }
 
-    Survivor AddObservation(Vector3 p, float conf)
+    Survivor AddObservation(Vector3 p, float conf, float radius)
     {
         float now = Time.time;
         // 이미 확정된 생존자 근처 → 같은 사람 (위치만 보정)
-        foreach (var s in _confirmed)
-            if (Vector3.Distance(Flat(s.pos), Flat(p)) < sameSurvivorRadius)
-            {
-                s.lastSeen = now;
-                s.conf = Mathf.Max(s.conf, conf);
-                return s;
-            }
+        var known = ConfirmedNear(p, radius);
+        if (known != null)
+        {
+            known.lastSeen = now;
+            known.conf = Mathf.Max(known.conf, conf);
+            return known;
+        }
 
         Survivor best = null;
-        float bestD = mergeRadius;
+        float bestD = Mathf.Max(mergeRadius, radius);
         foreach (var s in _tracks)
         {
             float dd = Vector2.Distance(new Vector2(s.pos.x, s.pos.z), new Vector2(p.x, p.z));
@@ -269,7 +299,7 @@ public class SurvivorTracker : MonoBehaviour
         best.lastSeen = now;
         best.conf = Mathf.Max(best.conf, conf);
 
-        if (!best.confirmed && best.hits >= confirmHits) Confirm(best);
+        if (!best.confirmed && best.hits >= confirmHits && best.conf >= confirmPeakConf) Confirm(best);
         return best;
     }
 
@@ -334,6 +364,7 @@ public class SurvivorTracker : MonoBehaviour
                 onLoaded: found =>
                 {
                     s.noVictim = !found;
+                    if (!found) _falseSpots.Add((s.pos, Time.time));
                     s.stage = found ? Stage.Evacuating : Stage.Done;
                     if (s.marker != null) Destroy(s.marker);
                     Debug.Log(found ? $"[SAR] 생존자 #{s.id} 구급차 탑승 → 기지로 이송" : $"[SAR] 생존자 #{s.id}: 현장에 조난자 없음 (오탐)");
@@ -347,6 +378,8 @@ public class SurvivorTracker : MonoBehaviour
 
     void Update()
     {
+        var kb = Keyboard.current;
+        if (kb != null && kb.mKey.wasPressedThisFrame) showMiniMap = !showMiniMap;
         float now = Time.time;
         _tracks.RemoveAll(s => !s.confirmed && now - s.lastSeen > trackTimeout);
 
@@ -408,7 +441,7 @@ public class SurvivorTracker : MonoBehaviour
     {
         DrawRescuePanel();
         DrawAlertLog();
-        DrawMiniMap(new Rect(10, 150, 260, 260));
+        if (showMiniMap) DrawMiniMap(new Rect(10, 150, miniMapSize, miniMapSize));
     }
 
     void DrawRescuePanel()
@@ -533,8 +566,42 @@ public class SurvivorTracker : MonoBehaviour
             var f = robot.transform.forward;
             Dot(p + new Vector2(f.x, -f.z) * 8f, 4, new Color(0.3f, 0.8f, 1f), null);
         }
-        GUI.Label(new Rect(r.x + 4, r.y + 2, r.width, 18), "MAP");
-        GUI.Label(new Rect(r.x + 4, r.yMax - 18, r.width, 18), "● 로봇  ● 생존자  ■ 구조대  · 탐색 지점");
+        if (_small == null)
+        {
+            _small = new GUIStyle(GUI.skin.label) { fontSize = 10, fontStyle = FontStyle.Bold };
+            _small.normal.textColor = Color.white;     // 회색 기본 글씨는 지도 위에서 안 보임
+        }
+        GUI.Label(new Rect(r.x + 3, r.y + 1, r.width, 14), "MAP  [M]", _small);
+        DrawLegend(new Vector2(r.x, r.yMax + 2));
+    }
+
+    GUIStyle _small;
+
+    /// <summary>
+    /// 지도 아래 범례 줄: 지도 위 점과 같은 색 점 + 흰 글씨. 지도 안에 넣으면 폭(150 px)이 좁아 잘려서 밖으로 뺌.
+    /// </summary>
+    void DrawLegend(Vector2 at)
+    {
+        var items = new (string label, Color col, Color? border)[]
+        {
+            ("로봇", new Color(0.3f, 0.8f, 1f), null),
+            ("생존자", new Color(1f, 0.15f, 0.1f), null),
+            ("구조대", Color.white, new Color(1f, 0.2f, 0.2f)),
+        };
+        const float dot = 7f, padX = 6f, gap = 10f, h = 18f;
+        float w = padX;
+        foreach (var it in items) w += dot + 4f + _small.CalcSize(new GUIContent(it.label)).x + gap;
+        w += padX - gap;
+        FrameStreamer.DrawRect(new Rect(at.x, at.y, w, h), new Color(0.05f, 0.08f, 0.1f, 0.85f));
+        float x = at.x + padX, cy = at.y + h / 2f;
+        foreach (var it in items)
+        {
+            Dot(new Vector2(x + dot / 2f, cy), dot, it.col, it.border);
+            x += dot + 4f;
+            float tw = _small.CalcSize(new GUIContent(it.label)).x;
+            GUI.Label(new Rect(x, at.y + 2f, tw + 2f, h - 2f), it.label, _small);
+            x += tw + gap;
+        }
     }
 
     static void Dot(Vector2 c, float size, Color col, Color? border)

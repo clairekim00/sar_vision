@@ -22,9 +22,12 @@ public static class SarCityBuilder
     const float Block = 44f;      // 블록 한 변
     const float Street = 14f;     // 도로 폭
     const float Pitch = Block + Street;
-    const int Blocks = 2;         // 도시 크기: Blocks x Blocks 블록 (2026-11-25: 3 → 2, 맵 축소)
+    const int Blocks = 1;         // 도시 크기: Blocks x Blocks 블록 (2026-11-25: 3 → 2, 2026-11-29: 2 → 1, 한 변 약 72 m)
     const float Half = Blocks * 0.5f;            // 중심에서 바깥 도로까지 = Half * Pitch
     static float Line(int i) => (i - Half) * Pitch;   // i번째 도로 중심선 (0..Blocks)
+    static float RoadHalfLen => Pitch * Half + Street / 2;   // 도시 중심에서 도로 끝까지
+    // 도로 잔해 개수: 2x2 도시(도로 3줄 x 2방향, 반 길이 65 m)에 맞춘 개수를 도로 총길이에 비례해 조정 → 같은 밀도
+    static float DebrisScale => (Blocks + 1) * RoadHalfLen / (3f * 65f);
     static float[] Lines()
     {
         var a = new float[Blocks + 1];
@@ -458,8 +461,8 @@ public static class SarCityBuilder
     static void BuildStreetDebris()
     {
         var root = new GameObject("StreetDebris").transform;
-        float len = Pitch * Half + Street / 2;
-        for (int i = 0; i < 450; i++)
+        float len = RoadHalfLen;
+        for (int i = 0; i < Mathf.RoundToInt(450 * DebrisScale); i++)
         {
             int line = Rng.Next(Blocks + 1);
             float c = Line(line);
@@ -474,7 +477,7 @@ public static class SarCityBuilder
         }
 
         // 주행로 위 낮은 잔해 (로봇이 밟고 넘어가며 차체가 기울어짐)
-        for (int i = 0; i < 160; i++)
+        for (int i = 0; i < Mathf.RoundToInt(160 * DebrisScale); i++)
         {
             int line = Rng.Next(Blocks + 1);
             float c = Line(line);
@@ -489,11 +492,11 @@ public static class SarCityBuilder
         }
 
         // 쓰러진 전봇대
-        for (int i = 0; i < 6; i++)
+        for (int i = 0; i < Mathf.Max(2, Mathf.RoundToInt(6 * DebrisScale)); i++)
         {
             int line = Rng.Next(Blocks + 1);
             float c = Line(line) + (Chance(0.5f) ? 1 : -1) * Rand(4.5f, 6f);
-            var pos = new Vector3(c, 0.2f, Rand(-80, 80));
+            var pos = new Vector3(c, 0.2f, Rand(-len + 6f, len - 6f));
             var pole = Part(PrimitiveType.Cylinder, root, pos, new Vector3(0.3f, 4f, 0.3f), _concreteDark, "FallenPole");
             pole.transform.rotation = Quaternion.Euler(90, Rand(-20, 20), 0);
         }
@@ -503,12 +506,12 @@ public static class SarCityBuilder
     static void BuildCars()
     {
         var root = new GameObject("Cars").transform;
-        for (int i = 0; i < 10; i++)
+        for (int i = 0; i < Mathf.Max(3, Mathf.RoundToInt(10 * DebrisScale)); i++)
         {
             int line = Rng.Next(Blocks + 1);
             float c = Line(line) + (Chance(0.5f) ? 1 : -1) * Rand(4.9f, 5.8f);
             bool ns = Chance(0.5f);
-            float along = Rand(-75, 75);
+            float along = Rand(-RoadHalfLen + 6f, RoadHalfLen - 6f);
             var pos = ns ? new Vector3(c, 0, along) : new Vector3(along, 0, c);
             float yaw = (ns ? 0 : 90) + Rand(-25, 25);
 
