@@ -16,6 +16,8 @@ COCO로 학습된 yolo11n에서 시작해 '사람' 한 클래스만 다시 학�
     python -m src.train --epochs 50 --batch 16
     python -m src.train --resume             # 중단된 학습(runs/train/sar_person/weights/last.pt) 이어서
     python -m src.train --skip-import --freeze 10 --name sar_person_freeze10
+    python -m src.train --skip-import --freeze 10 --coco-extra 4000 --name sar_person_real4k
+                                             # 실사 비율 늘리기: COCO train2017 사람 사진 4,000장 추가
                                              # 앞 10개 층(backbone) 고정 → models/sar_person_freeze10.pt
 학습 후 비교: python -m src.evaluate
 """
@@ -28,7 +30,7 @@ from datetime import datetime
 from pathlib import Path
 
 from src.config import FINETUNED_MODEL, MODELS_DIR, RUNS_DIR, SIM_DIR, UNITY_BRIDGE_DIR, get_logger, resolve_device
-from src.dataset import check, import_unity, prepare_coco, write_mix_yaml, write_yaml
+from src.dataset import check, import_unity, prepare_coco, prepare_coco_extra, write_mix_yaml, write_yaml
 
 log = get_logger(__name__)
 
@@ -139,6 +141,8 @@ def add_args(ap) -> None:
                     help="실행 이름: runs/train/<name>, 결과 models/<name>.pt (기본 sar_person)")
     ap.add_argument("--resume", action="store_true", help="중단된 학습을 last.pt에서 이어서 (--name 외 옵션 무시)")
     ap.add_argument("--sim-only", action="store_true", help="실사(COCO) 사람 사진을 섞지 않음")
+    ap.add_argument("--coco-extra", type=int, default=0,
+                    help="COCO train2017 사람 사진 N장(+ 없는 사진 N/8)을 학습에 더함 (검증 세트는 그대로)")
 
 
 def run(args) -> Path:
@@ -156,7 +160,8 @@ def run(args) -> Path:
     else:
         data_yaml = import_unity(args.src, SIM_DIR)
     if not args.sim_only:
-        data_yaml = write_mix_yaml(SIM_DIR, prepare_coco())
+        extra = prepare_coco_extra(args.coco_extra) if args.coco_extra else None
+        data_yaml = write_mix_yaml(SIM_DIR, prepare_coco(), extra)
     return train(data_yaml, base=args.base, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
                  device=args.device, workers=args.workers, name=args.name, freeze=args.freeze)
 

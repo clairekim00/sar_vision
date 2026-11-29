@@ -13,10 +13,13 @@ Unity 메뉴 SAR > Generate Training Data 가 만든 SARBridge/dataset/ 을 data
 실사 섞기 (합성만으로 학습하면 실제 사진의 사람을 못 잡게 됨 — 2026-11-26 확인, COCO AP50 0.79 → 0.005):
     COCO val2017(5,000장)에서 사람 라벨만 남겨 data/coco_person/ 을 만들고, data/mix.yaml 로 합성과 함께 학습한다.
     평가용 COCO 128장(train2017)과 겹치지 않는다.
+    실사 비율을 더 늘릴 때는 COCO train2017에서 사진을 골라 한 장씩 받아 data/coco_person_extra/ 에 둔다
+    (학습 전용, 평가용 COCO 128장은 제외). 검증 세트는 그대로라 이전 실험과 점수를 비교할 수 있다.
 
 단독 실행:
     python -m src.dataset                       # 가져오기 + 검사 + 미리보기 12장 (captures/dataset_preview/)
     python -m src.dataset --coco                # COCO 사람 데이터 준비 (처음 한 번 약 800 MB 다운로드)
+    python -m src.dataset --coco-extra 4000     # train2017 사람 사진 4,000장 + 없는 사진 추가 (약 700 MB)
     python -m src.dataset --check-only          # data/sim 검사만
     python -m src.dataset --src "/mnt/c/.../SARBridge/dataset_test"
 """
@@ -25,6 +28,8 @@ from __future__ import annotations
 
 import json
 import random
+import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 import shutil
 import zipfile
 from collections import Counter
@@ -33,7 +38,7 @@ from pathlib import Path
 
 import cv2
 
-from src.config import CAPTURES_DIR, COCO_PERSON_DIR, DATA_DIR, SIM_DIR, UNITY_BRIDGE_DIR, get_logger
+from src.config import CAPTURES_DIR, COCO_PERSON_DIR, DATA_DIR, REAL_DIR, SIM_DIR, UNITY_BRIDGE_DIR, get_logger
 
 log = get_logger(__name__)
 
@@ -260,9 +265,82 @@ def prepare_coco(dst: Path = COCO_PERSON_DIR, val_persons: int = 300, negatives:
     return dst
 
 
-def write_mix_yaml(sim: Path = SIM_DIR, real: Path = COCO_PERSON_DIR) -> Path:
-    """합성 + 실사를 함께 쓰는 data/mix.yaml. 검증도 둘 다 (best 모델을 고를 때 실사 성능도 반영)."""
+COCO_TRAIN_IMAGE_URL = "http://images.cocodataset.org/train2017/{}.jpg"
+COCO_EXTRA_DIR = DATA_DIR / "coco_person_extra"
+
+
+def prepare_coco_extra(n_persons: int, dst: Path = COCO_EXTRA_DIR, negatives: int | None = None,
+                       seed: int = 0, workers: int = 16) -> Path:
+    """COCO train2017에서 사람 있는 사진 n_persons장 + 없는 사진(기본 n_persons/8)을 받아 학습용으로 둔다.
+
+    전체 zip(18 GB) 대신 필요한 사진만 한 장씩 받는다. 평가용 COCO 128장(data/coco128)은 제외.
+    이미 받은 사진은 건너뛰므로 중간에 끊겨도 다시 실행하면 이어서 받는다. 반환: dst
+    """
+    dst = Path(dst)
+    negatives = n_persons // 8 if negatives is None else negatives
+    lbl_zip = COCO_DL_DIR / "labels.zip"
+    if not lbl_zip.exists():
+        prepare_coco()      # labels.zip 다운로드 포함
+    held_out = {p.stem for p in REAL_DIR.rglob("*.jpg")}
+
+    persons: dict[str, list[str]] = {}
+    with zipfile.ZipFile(lbl_zip) as z:
+        for name in z.namelist():
+            if "/labels/train2017/" in name and name.endswith(".txt") and Path(name).stem not in held_out:
+                persons[Path(name).stem] = [ln for ln in z.read(name).decode().splitlines() if ln.split()[:1] == ["0"]]
+    with_p = sorted(k for k, v in persons.items() if v)
+    without = sorted(k for k, v in persons.items() if not v)
+    rng = random.Random(seed)
+    rng.shuffle(with_p)
+    rng.shuffle(without)
+    chosen = with_p[:n_persons] + without[:negatives]
+
+    img_dir, lbl_dir = dst / "images" / "train", dst / "labels" / "train"
+    img_dir.mkdir(parents=True, exist_ok=True)
+    lbl_dir.mkdir(parents=True, exist_ok=True)
+    keep = {f"coco_{k}" for k in chosen}
+    for old in list(img_dir.glob("*.jpg")) + list(lbl_dir.glob("*.txt")):
+        if old.stem not in keep:    # 개수를 줄여 다시 만들 때 남은 사진 정리
+            old.unlink()
+
+    def fetch(k: str) -> bool:
+        out = img_dir / f"coco_{k}.jpg"
+        if not (out.exists() and out.stat().st_size > 0):
+            tmp = out.with_suffix(".part")
+            for attempt in range(3):
+                try:
+                    with urllib.request.urlopen(COCO_TRAIN_IMAGE_URL.format(k), timeout=30) as r:
+                        tmp.write_bytes(r.read())
+                    tmp.replace(out)
+                    break
+                except OSError as e:
+                    if attempt == 2:
+                        log.warning("다운로드 실패 %s: %s", k, e)
+                        return False
+        lines = persons[k]
+        (lbl_dir / f"coco_{k}.txt").write_text("\n".join(lines) + ("\n" if lines else ""))
+        return True
+
+    log.info("COCO train2017 추가 사진 받는 중: 사람 있음 %d + 없음 %d → %s", n_persons, negatives, dst)
+    ok = 0
+    with ThreadPoolExecutor(workers) as ex:
+        for i, done in enumerate(ex.map(fetch, chosen), 1):
+            ok += done
+            if i % 500 == 0:
+                log.info("  %d / %d", i, len(chosen))
+    if ok < len(chosen):
+        raise SystemExit(f"{len(chosen) - ok}장을 받지 못했습니다. 다시 실행하면 이어서 받습니다.")
+    log.info("COCO 추가 실사 데이터: %d장 (사람 있는 사진 %d, 없는 사진 %d)", ok, n_persons, negatives)
+    return dst
+
+
+def write_mix_yaml(sim: Path = SIM_DIR, real: Path = COCO_PERSON_DIR, extra: Path | None = None) -> Path:
+    """합성 + 실사를 함께 쓰는 data/mix.yaml. 검증도 둘 다 (best 모델을 고를 때 실사 성능도 반영).
+
+    extra: 학습에만 더할 실사 폴더 (prepare_coco_extra). 검증 세트는 바뀌지 않는다.
+    """
     sim, real = Path(sim).resolve(), Path(real).resolve()
+    extra_line = f"  - {Path(extra).resolve()}/images/train\n" if extra else ""
     yaml_path = DATA_DIR / "mix.yaml"
     names = "\n".join(f"  {k}: {v}" for k, v in CLASS_NAMES.items())
     yaml_path.write_text(
@@ -270,13 +348,14 @@ def write_mix_yaml(sim: Path = SIM_DIR, real: Path = COCO_PERSON_DIR) -> Path:
         "train:\n"
         f"  - {sim}/images/train\n"
         f"  - {real}/images/train\n"
+        f"{extra_line}"
         "val:\n"
         f"  - {sim}/images/val\n"
         f"  - {real}/images/val\n"
         f"names:\n{names}\n",
         encoding="utf-8",
     )
-    log.info("데이터 설정 (합성 + 실사): %s", yaml_path)
+    log.info("데이터 설정 (합성 + 실사%s): %s", " + 추가 실사" if extra else "", yaml_path)
     return yaml_path
 
 
@@ -297,11 +376,14 @@ if __name__ == "__main__":
     ap.add_argument("--check-only", action="store_true", help="가져오지 않고 data/sim 만 검사")
     ap.add_argument("--preview", type=int, default=12, help="미리보기 이미지 수 (0 = 안 만듦)")
     ap.add_argument("--coco", action="store_true", help="COCO 사람 데이터만 준비")
+    ap.add_argument("--coco-extra", type=int, default=0, help="COCO train2017 사람 사진 N장 추가로 받기")
     args = ap.parse_args()
 
     setup_logging()
-    if args.coco:
+    if args.coco or args.coco_extra:
         prepare_coco()
+        if args.coco_extra:
+            prepare_coco_extra(args.coco_extra)
         raise SystemExit
     if args.check_only:
         check()
