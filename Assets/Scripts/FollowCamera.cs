@@ -31,7 +31,7 @@ public class FollowCamera : MonoBehaviour
         if (_follow != null && _follow != target)
         {
             var v = _follow.GetComponent<RescueVehicle>();
-            GUI.Label(new Rect(Screen.width / 2f - 200, 10, 400, 22), $"[Tab] 구조대 시점: {_follow.name} — {(v != null ? v.StatusText : "")}");
+            Hud.Label(new Rect(Screen.width / 2f - 200, 10, 400, 22), $"[Tab] 구조대 시점: {_follow.name} — {(v != null ? v.StatusText : "")}");
         }
     }
     float _defaultFov;

@@ -103,6 +103,17 @@ public static class SarBuildUtil
         return m;
     }
 
+    /// <summary>기존 재질(무늬 텍스처 등)에 실사 텍스처 폴더의 노멀 맵만 더한다.</summary>
+    public static void AddNormal(Material m, string folder, float scale)
+    {
+        string path = $"{AssetDir}/Textures/{folder}/normal.jpg";
+        SetImporter(path, ti => { ti.textureType = TextureImporterType.NormalMap; });
+        m.SetTexture("_BumpMap", AssetDatabase.LoadAssetAtPath<Texture2D>(path));
+        m.SetFloat("_BumpScale", scale);
+        m.EnableKeyword("_NORMALMAP");
+        EditorUtility.SetDirty(m);
+    }
+
     static void SetImporter(string path, System.Action<TextureImporter> apply)
     {
         var ti = AssetImporter.GetAtPath(path) as TextureImporter;

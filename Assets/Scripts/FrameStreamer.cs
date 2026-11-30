@@ -312,7 +312,7 @@ public class FrameStreamer : MonoBehaviour
     {
         if (!showStatus) return;
         string text = _connected ? $"Stream: 연결됨  {width}x{height}  {_fps:0.0} fps" : $"Stream: {_status}";
-        GUI.Label(new Rect(10, 10, 800, 24), text);
+        Hud.Label(new Rect(10, 10, 800, 24), text);
 
         if (!showPreview || _rt == null) return;
         const float w = 384f, h = 216f;
@@ -328,7 +328,7 @@ public class FrameStreamer : MonoBehaviour
             {
                 var b = new Rect(r.x + d.x1 * sx, r.y + d.y1 * sy, (d.x2 - d.x1) * sx, (d.y2 - d.y1) * sy);
                 DrawFrame(b, new Color(1f, 0.15f, 0.1f), 2f);
-                GUI.Label(new Rect(b.x, b.y - 16, 120, 18), $"person {d.conf:0.00}");
+                Hud.Label(new Rect(b.x, b.y - 16, 120, 18), $"person {d.conf:0.00}");
                 count++;
             }
         }
@@ -336,11 +336,11 @@ public class FrameStreamer : MonoBehaviour
         if (count > 0)
         {
             DrawRect(bar, new Color(0.75f, 0.05f, 0.05f, 0.9f));
-            GUI.Label(new Rect(bar.x + 6, bar.y + 1, w, 20), $"HUMAN DETECTED  ({count})");
+            Hud.Label(new Rect(bar.x + 6, bar.y + 1, w, 20), $"HUMAN DETECTED  ({count})");
         }
         else
         {
-            GUI.Label(bar, "로봇 카메라 (Python으로 전송 중)");
+            Hud.Label(bar, "로봇 카메라 (Python으로 전송 중)");
         }
     }
 

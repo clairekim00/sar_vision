@@ -1,21 +1,50 @@
-// 궤도형 수색 로봇 생성: 건메탈 차체 + 흰 세라믹 장갑 + 오렌지 포인트, 궤도, 눈 달린 팬·틸트 센서 헤드(카메라 + 탐조등), 라이다.
+// 궤도형 수색 로봇 생성: 건메탈 차체 + 흰 장갑 + 오렌지 포인트, 궤도, 팬·틸트 센서 헤드(카메라 + 탐조등), 라이다.
 // 화면용 Main Camera(FollowCamera)도 함께 만든다.
+// 재질: Poly Haven 실사 텍스처(SARAssets/Textures/Robot*)가 있으면 긁힘·얼룩이 있는 도장 금속·체크무늬 철판·고무 궤도,
+//       없으면 단색. 메뉴 SAR > Robot: Apply Realistic Materials 로 도시를 다시 만들지 않고 지금 로봇에 적용 (2026-11-30).
+// 센서 헤드 앞면(카메라 렌즈·열화상·깊이 센서·LED 링)은 RobotEyes가 Play 시작 때 조립한다.
 
+using UnityEditor;
 using UnityEngine;
 using UnityEngine.Rendering.Universal;
 using static SarBuildUtil;
 
 public static class SarRobotBuilder
 {
+    [MenuItem("SAR/Robot: Apply Realistic Materials")]
+    static void ApplyMaterialsMenu()
+    {
+        if (EditorApplication.isPlaying) { Debug.LogError("[SAR] Play를 멈춘 뒤 실행하세요."); return; }
+        EnsureFolder(GenDir + "/Materials");
+        EnsureFolder(GenDir + "/Textures");
+        Materials(out _, out _, out _, out _, out _, out _);
+        AssetDatabase.SaveAssets();
+        Debug.Log($"[SAR] 로봇 재질 적용: {(HasPbr("RobotPaint") ? "실사 텍스처" : "단색 (SARAssets/Textures/Robot* 없음 — tools/fetch_unity_assets.py 실행)")}");
+    }
+
+    /// <summary>로봇 재질. 재질 파일(SARGenerated/Materials/Robot*.mat)을 고치므로 씬의 로봇에도 바로 반영된다.</summary>
+    static void Materials(out Material gun, out Material white, out Material grey, out Material dark, out Material orange, out Material track)
+    {
+        // 도장 금속: 색은 여기서, 긁힘·얼룩·거칠기는 텍스처에서 (tile = 텍스처 한 장이 덮는 크기 m)
+        Material Painted(string name, Color c, float tile, float smooth, float fallbackMetal) =>
+            HasPbr("RobotPaint") ? Pbr(name, "RobotPaint", c, tile, smooth, 0.6f) : Mat(name, c, smooth * 0.6f, fallbackMetal);
+
+        gun = Painted("RobotGunmetal", new Color(0.16f, 0.17f, 0.19f), 0.8f, 1.0f, 0.75f);
+        white = Painted("RobotCeramic", new Color(0.86f, 0.87f, 0.86f), 0.8f, 1.2f, 0.1f);
+        grey = Painted("RobotGrey", new Color(0.45f, 0.46f, 0.48f), 0.5f, 1.2f, 0.7f);
+        orange = Painted("RobotOrange", new Color(0.92f, 0.36f, 0.05f), 0.8f, 1.1f, 0.2f);
+        // 상판·센서 하우징: 체크무늬 철판 (미끄럼 방지판)
+        dark = HasPbr("RobotMetal") ? Pbr("RobotDark", "RobotMetal", new Color(0.24f, 0.24f, 0.26f), 0.35f, 1.0f, 0.8f)
+                                    : Mat("RobotDark", new Color(0.05f, 0.05f, 0.06f), 0.75f, 0.3f);
+        // 궤도: 트레드 무늬 + 고무 요철
+        track = PatternMat("RobotTrack", TrackTexture(), 0.25f, 0.15f);
+        if (HasPbr("RobotRubber")) AddNormal(track, "RobotRubber", 0.8f);
+    }
+
     public static GameObject Build(Vector3 start, Vector3[] waypoints)
     {
-        // 디자인: 건메탈 차체 + 흰 세라믹 장갑 + 구조대 오렌지 포인트 + 시안 LED
-        var gun = Mat("RobotGunmetal", new Color(0.15f, 0.16f, 0.18f), 0.6f, 0.75f);
-        var white = Mat("RobotCeramic", new Color(0.88f, 0.89f, 0.90f), 0.72f, 0.1f);
-        var grey = Mat("RobotGrey", new Color(0.42f, 0.43f, 0.45f), 0.6f, 0.7f);
-        var dark = Mat("RobotDark", new Color(0.05f, 0.05f, 0.06f), 0.75f, 0.3f);
-        var orange = Mat("RobotOrange", new Color(0.95f, 0.38f, 0.04f), 0.55f, 0.2f);
-        var track = PatternMat("RobotTrack", TrackTexture(), 0.25f, 0.2f);
+        // 디자인: 건메탈 차체 + 흰 장갑 + 구조대 오렌지 포인트 + 시안 LED
+        Materials(out var gun, out var white, out var grey, out var dark, out var orange, out var track);
         var red = Mat("RobotRed", new Color(0.80f, 0.05f, 0.05f), 0.4f);
         var led = Emissive("RobotLED", new Color(0.2f, 0.7f, 1f), new Color(0.3f, 1.4f, 2.6f));
         var lens = Emissive("RobotLens", new Color(0.8f, 0.9f, 1f), new Color(3f, 3.2f, 3.5f));

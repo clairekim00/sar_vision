@@ -13,6 +13,7 @@ public class RescueCrew : MonoBehaviour
 {
     public float walkSpeed = 1.6f;
     public float carrySpeed = 1.1f;
+    public float supportSpeed = 0.9f;       // 걸을 수 있는 조난자를 양옆에서 부축하며 걷는 속도
     public float searchRadius = 3.5f;       // 신고 위치에서 이 거리 안의 사람을 찾는다
     public float carryHeight = 0.85f;       // 들것을 들었을 때 높이
     public float halfLength = 1.25f;        // 대열 중심 ↔ 구조대원 거리
@@ -120,6 +121,8 @@ public class RescueCrew : MonoBehaviour
                 _victimFrom = _victim.position;
                 _victimBlend = 0f;
                 RescueVehicle.Rescuers.Add(_victim);
+                Status = "부축 준비 중";
+                yield return BeginSupport();
             }
             else
             {
@@ -136,7 +139,7 @@ public class RescueCrew : MonoBehaviour
         Status = _victim == null ? "구급차로 복귀 중" : _victimWalks ? "부축해서 구급차로 이동 중" : "들것으로 구급차까지 이송 중";
         var back = MakePath(transform.position, door);
         back.Add(door);
-        yield return Walk(back, _victim != null && !_victimWalks ? carrySpeed : walkSpeed);
+        yield return Walk(back, _victim == null ? walkSpeed : _victimWalks ? supportSpeed : carrySpeed);
 
         // ── 탑승: 차와 나란히 선 뒤 차 쪽으로 돌아서 옆문으로 들어가며 사라짐
         Status = "구급차 탑승";
@@ -175,9 +178,12 @@ public class RescueCrew : MonoBehaviour
         _groundY = GroundY(c, _groundY);
         transform.SetPositionAndRotation(new Vector3(c.x, _groundY, c.z), rot);
 
+        Vector3 right = Vector3.Cross(Vector3.up, dir);
         for (int k = 0; k < 2; k++)
         {
+            // 들것: 앞·뒤 / 부축: 조난자 왼쪽(0)·오른쪽(1)
             Vector3 p = c + dir * (k == 0 ? halfLength : -halfLength);
+            if (_supporting) p = Vector3.Lerp(p, c + right * (k == 0 ? -SupportSide : SupportSide), _supportBlend);
             p.y = GroundY(p, _groundY);
             _crew[k].SetPositionAndRotation(p, rot);
             _gait[k].Step(moved, Time.deltaTime);
@@ -186,7 +192,8 @@ public class RescueCrew : MonoBehaviour
 
         if (_victim != null && _victimWalks && _victimGait != null)
         {
-            Vector3 slot = c - dir * (halfLength + 0.2f) + Vector3.Cross(Vector3.up, dir) * 0.75f;
+            // 부축: 두 구조대원 사이 (대열 중심)
+            Vector3 slot = c;
             _victimBlend = Mathf.MoveTowards(_victimBlend, 1f, Time.deltaTime / 1.5f);
             slot = Vector3.Lerp(_victimFrom, slot, _victimBlend);
             slot.y = GroundY(slot, _groundY);
@@ -194,6 +201,55 @@ public class RescueCrew : MonoBehaviour
             _victimGait.Step(moved, Time.deltaTime);
         }
     }
+
+    // ── 부축: 걸을 수 있는 조난자는 구조대원 두 명이 양옆에서 부축 (2026-11-30, 예전: 들것 든 대열 뒤를 혼자 따라 걸음)
+    const float SupportSide = 0.55f;        // 조난자 중심 ↔ 구조대원 중심 (어깨가 맞닿는 거리)
+    bool _supporting;
+    float _supportBlend;                    // 0 = 들것 대열(앞·뒤), 1 = 부축 대열(양옆)
+
+    /// <summary>들것은 숨기고, 구조대원이 조난자 양옆으로 와서 팔을 감싼다 (대열 중심을 조난자 자리로 옮기며 1.2초).</summary>
+    IEnumerator BeginSupport()
+    {
+        _supporting = true;
+        _stretcher.gameObject.SetActive(false);         // 부축하는 동안 들것은 쓰지 않음
+        // 조난자는 제자리(일어서며 구급차 쪽을 봄), 대열 중심이 조난자 자리로 옴
+        Vector3 from = Flat(transform.position), to = Flat(_victim.position);
+        Vector3 dir = Flat(_victim.forward).sqrMagnitude > 0.01f ? Flat(_victim.forward).normalized : transform.forward;
+        _victimFrom = _victim.position;
+        _victimBlend = 0f;
+        for (float t = 0; t < 1f; t += Time.deltaTime / 1.2f)
+        {
+            float e = Mathf.SmoothStep(0, 1, t);
+            _supportBlend = e;
+            Place(Vector3.Lerp(from, to, e), dir, Time.deltaTime * 0.8f);
+            yield return null;
+        }
+        _supportBlend = 1f;
+        Place(to, dir, 0f);
+
+        // 팔 자세 (어깨 관절: 기본 = 아래로 늘어뜨림, z+ = 오른쪽(+x)으로 들어 올림, x− = 앞으로)
+        for (int k = 0; k < 2; k++)
+        {
+            float s = k == 0 ? 1f : -1f;                // 조난자가 있는 쪽: 구조대원 0은 오른쪽, 1은 왼쪽
+            _gait[k].HoldArms = true;
+            SetJoint(_crew[k], k == 0 ? "ShoulderR" : "ShoulderL", Quaternion.Euler(20f, 0, 55f * s));   // 안쪽 팔로 조난자 허리를 감쌈
+            SetJoint(_crew[k], k == 0 ? "ShoulderL" : "ShoulderR", Quaternion.Euler(-70f, 0, 20f * s));  // 바깥 손으로 어깨에 걸친 조난자 손목을 잡음
+        }
+        _victimGait.HoldArms = true;
+        SetJoint(_victim, "ShoulderL", Quaternion.Euler(0, 0, -80f));   // 두 팔을 구조대원 어깨에 걸침
+        SetJoint(_victim, "ShoulderR", Quaternion.Euler(0, 0, 80f));
+        yield return new WaitForSeconds(0.3f);
+    }
+
+    static void SetJoint(Transform root, string joint, Quaternion local)
+    {
+        foreach (var t in root.GetComponentsInChildren<Transform>(true))
+            if (t.name == joint) { t.localRotation = local; return; }
+    }
+
+    /// <summary>대열의 두 끝점 방향 (들것: 앞뒤, 부축: 좌우)과 중심에서 끝까지 거리.</summary>
+    Vector3 FormationAxis(Vector3 dir) => _supporting ? Vector3.Cross(Vector3.up, Flat(dir).normalized) : Flat(dir).normalized;
+    float FormationHalf => _supporting ? SupportSide : halfLength;
 
     // ── 로봇 피하기: 걷는 동안 로봇이 앞을 막으면 대열 전체가 옆으로 비켜서 지나감
     const float RobotRadius = 0.97f;        // 로봇 차체(반폭 0.6, 반길이 0.75)를 감싸는 원
@@ -206,7 +262,7 @@ public class RescueCrew : MonoBehaviour
     float _side;                            // 경로 중심선에서 오른쪽(+)으로 비킨 거리
 
     /// <summary>대열 중심선과 로봇 중심 사이에 필요한 거리 (부축하는 조난자가 옆에 있으면 더 넓게).</summary>
-    float Clearance => RobotRadius + CrewRadius + AvoidMargin + (_victimWalks && _victimGait != null ? 0.5f : 0f);
+    float Clearance => RobotRadius + CrewRadius + AvoidMargin + (_supporting ? SupportSide : 0f);
 
     IEnumerator Walk(List<Vector3> path, float speed)
     {
@@ -246,14 +302,14 @@ public class RescueCrew : MonoBehaviour
             // (양쪽이 막힌 길에서 로봇이 옆·뒤에 서 있을 때 걸어 들어가던 문제, 2026-11-29 간격 -0.72 m)
             Vector3 cNew = pos + Vector3.Cross(Vector3.up, Flat(dir).normalized) * _side;
             float gNew = FormationGap(cNew, dir);
-            float cNewGap = CarGap(cNew, dir, halfLength, _vehicle);
+            float cNewGap = CarGap(cNew, FormationAxis(dir), FormationHalf, _vehicle);
             // 교착 풀기 (2026-11-29: 로봇은 구조대원 앞에서 서고, 구조대원은 로봇 쪽으로 못 걸어 2분 넘게 멈춤)
             //   3초 넘게 막히면 로봇·구급차 자리를 피해 경로를 다시 계산 (6초마다),
             //   8초 넘으면 닿지만 않게(0 m), 15초 넘으면 안전장치를 끄고 지나감 (마지막 수단)
             float robotLimit = blockedFor > 8f ? 0f : 0.15f, carLimit = blockedFor > 8f ? 0f : 0.1f;
             bool off = blockedFor > 15f;
             bool intoRobot = !off && gNew < robotLimit && gNew < FormationGap(transform.position, transform.forward) - 1e-4f;
-            bool intoCar = !off && cNewGap < carLimit && cNewGap < CarGap(transform.position, transform.forward, halfLength, _vehicle) - 1e-4f;
+            bool intoCar = !off && cNewGap < carLimit && cNewGap < CarGap(transform.position, FormationAxis(transform.forward), FormationHalf, _vehicle) - 1e-4f;
             if (intoRobot || intoCar)
             {
                 pos = pos0; dir = dir0; i = i0; _side = side0; moved = 0f;
@@ -330,7 +386,7 @@ public class RescueCrew : MonoBehaviour
     float FormationGap(Vector3 c, Vector3 dir)
     {
         if (_robot == null) return float.MaxValue;
-        Vector3 f = Flat(dir).normalized * halfLength;
+        Vector3 f = FormationAxis(dir) * FormationHalf;
         Vector3 rp = Flat(_robot.transform.position), a = Flat(c) - f, ab = 2f * f;
         float t = Mathf.Clamp01(Vector3.Dot(rp - a, ab) / ab.sqrMagnitude);
         return Vector3.Distance(rp, a + ab * t) - RobotRadius - CrewRadius;
@@ -341,9 +397,10 @@ public class RescueCrew : MonoBehaviour
     {
         var g = _robot != null ? _robot.Grid : null;
         if (g == null) return true;
-        foreach (float k in new[] { -halfLength, 0f, halfLength })
+        Vector3 ax = FormationAxis(dir);
+        foreach (float k in new[] { -FormationHalf, 0f, FormationHalf })
         {
-            var cell = g.CellOf(c + dir * k);
+            var cell = g.CellOf(c + ax * k);
             if (g.In(cell.x, cell.y) && !g.Free(cell)) return false;
         }
         return true;
@@ -419,7 +476,7 @@ public class RescueCrew : MonoBehaviour
         return best;
     }
 
-    static Vector3 VictimCenter(Transform t)
+    internal static Vector3 VictimCenter(Transform t)
     {
         var rs = t.GetComponentsInChildren<Renderer>();
         if (rs.Length == 0) return t.position;
@@ -573,6 +630,7 @@ public class RescueCrew : MonoBehaviour
         readonly Quaternion _bhl, _bhr, _bsl, _bsr;
         readonly bool _carrying;
         float _phase, _amp;
+        public bool HoldArms;               // 팔 자세를 밖에서 정함 (부축) → 다리만 움직임
 
         public Gait(Transform root, bool carrying)
         {
@@ -593,6 +651,7 @@ public class RescueCrew : MonoBehaviour
             float s = Mathf.Sin(_phase) * _amp;
             if (_hl) _hl.localRotation = _bhl * Quaternion.Euler(28f * s, 0, 0);
             if (_hr) _hr.localRotation = _bhr * Quaternion.Euler(-28f * s, 0, 0);
+            if (HoldArms) return;
             float arm = _carrying ? 0f : 22f * s;
             float hold = _carrying ? -8f : 0f;
             if (_sl) _sl.localRotation = _bsl * Quaternion.Euler(hold - arm, 0, 0);

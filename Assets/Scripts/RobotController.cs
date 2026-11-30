@@ -575,10 +575,10 @@ public class RobotController : MonoBehaviour
         GUI.Box(box, GUIContent.none);
         string mode = Focusing ? "TARGET LOCK" : Yielding ? "YIELD (구급차 대기)" : _investigating ? "INVESTIGATE (가까이 확인)"
                     : Dwelling ? "INDOOR SCAN (건물 내부 수색)" : "SEARCH MODE";
-        GUI.Label(new Rect(18, 34, 420, 22), $"{mode}  [{(autopilot ? "자동 탐색" : "수동")}]  헤드 360° {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
-        GUI.Label(new Rect(18, 54, 420, 22), $"Location : {LatLonText(transform.position)}   방향 {heading:000}°");
+        Hud.Label(new Rect(18, 34, 420, 22), $"{mode}  [{(autopilot ? "자동 탐색" : "수동")}]  헤드 360° {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
+        Hud.Label(new Rect(18, 54, 420, 22), $"Location : {LatLonText(transform.position)}   방향 {heading:000}°");
         float pct = _viewpoints.Count > 0 ? 100f * VisitedCount / _viewpoints.Count : 0f;
-        GUI.Label(new Rect(18, 74, 420, 22), $"탐색 {VisitedCount}/{_viewpoints.Count} ({pct:0}%)  건물 안 {InteriorVisited}/{InteriorCount}{(Rounds > 0 ? $"  {Rounds + 1}회차" : "")}  {_speedNow:0.0} m/s");
-        GUI.Label(new Rect(18, 98, 420, 40), "자동 탐색 전용 (수동 조작 없음)\nV 시점  Tab 구조대  M 지도");
+        Hud.Label(new Rect(18, 74, 420, 22), $"탐색 {VisitedCount}/{_viewpoints.Count} ({pct:0}%)  건물 안 {InteriorVisited}/{InteriorCount}{(Rounds > 0 ? $"  {Rounds + 1}회차" : "")}  {_speedNow:0.0} m/s");
+        Hud.Label(new Rect(18, 98, 420, 40), "자동 탐색 전용 (수동 조작 없음)\nV 시점  Tab 구조대  M 지도");
     }
 }

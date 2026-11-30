@@ -24,7 +24,7 @@ public class BeamDust : MonoBehaviour
         main.startLifetime = new ParticleSystem.MinMaxCurve(2f, 4f);
         main.startSpeed = new ParticleSystem.MinMaxCurve(0.02f, 0.15f);
         main.startSize = new ParticleSystem.MinMaxCurve(0.015f, 0.04f);
-        main.startColor = new Color(1f, 0.97f, 0.9f, 0.5f);
+        main.startColor = new Color(1f, 0.97f, 0.9f, 0.2f);   // 2026-11-30: 0.5 → 0.2 (덜 게임 같게)
         main.maxParticles = maxParticles;
         main.simulationSpace = ParticleSystemSimulationSpace.World;
 

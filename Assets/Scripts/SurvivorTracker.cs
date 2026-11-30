@@ -37,8 +37,7 @@ public class SurvivorTracker : MonoBehaviour
     // 불빛 오탐 대책 (2026-11-29: 잔해 아래 불빛 하나가 5번 '생존자'로 확정됨)
     public float uncertainRadius = 5f;     // 깊이 센서가 박스 안 물체 표면을 못 찾아 바닥 기준으로 잡은 위치는 오차가 커서 넓게 묶음
     public float confirmPeakConf = 0.5f;   // 확정하려면 한 번은 이 신뢰도 이상 (정탐 70건 모두 0.50 이상, 오탐 일부는 0.31~0.49)
-    public float falseSpotRadius = 4f;     // 구조대가 '조난자 없음'이라고 확인한 자리 주변은
-    public float falseSpotSeconds = 180f;  //   이 시간 동안 다시 확정하지 않음
+    public float falseSpotRadius = 4f;     // 구조대가 '조난자 없음'이라고 확인한 자리 주변은 Play가 끝날 때까지 다시 확정하지 않음
     public int confirmHits = 4;
     public float minRange = 2.5f;          // 너무 가까운 물체(로봇 옆 잔해 등)는 제외
     public float minSize = 0.2f;           // 발·손만 보이는 경우도 허용          // 박스를 실제 크기(m)로 환산했을 때 사람 크기 범위
@@ -155,8 +154,10 @@ public class SurvivorTracker : MonoBehaviour
                 continue;
             }
 
-            // 멀거나 작은 박스는 확정하지 않고 다가가서 확인
-            bool tooFar = robotDist > confirmMaxRange || (d.y2 - d.y1) < confirmMinBoxPx;
+            // 멀거나 작은 박스는 확정하지 않고 다가가서 확인. 크기는 긴 쪽으로 판단:
+            // 누운 사람은 박스가 납작해서 높이만 보면 늘 '작은 박스' (2026-11-30 진단: LyingBack_Indoor 284번 탐지·신뢰도 0.84인데
+            // 높이 중앙값 13 px라 높이 40 px 조건을 4번만 통과 → 확정 못 함)
+            bool tooFar = robotDist > confirmMaxRange || Mathf.Max(d.x2 - d.x1, d.y2 - d.y1) < confirmMinBoxPx;
             if (tooFar)
             {
                 // 'person'이 보이면 그쪽으로 다가가서 확인
@@ -207,12 +208,12 @@ public class SurvivorTracker : MonoBehaviour
         return null;
     }
 
-    // 구조대가 가서 '조난자 없음'을 확인한 자리 (오탐) — 같은 불빛·잔해를 반복해서 확정하지 않게
+    // 구조대가 가서 '조난자 없음'을 확인한 자리 (오탐) — 같은 불빛·잔해를 반복해서 확정하지 않게.
+    // 2026-11-30: 180초가 지나면 풀던 것을 없앰 (잔해는 움직이지 않으므로 3분 뒤 같은 잔해를 다시 확정할 이유가 없음)
     readonly List<(Vector3 pos, float time)> _falseSpots = new List<(Vector3, float)>();
 
     bool NearFalseSpot(Vector3 p)
     {
-        _falseSpots.RemoveAll(f => Time.time - f.time > falseSpotSeconds);
         foreach (var f in _falseSpots)
             if (Vector3.Distance(Flat(f.pos), Flat(p)) < falseSpotRadius) return true;
         return false;
@@ -456,9 +457,9 @@ public class SurvivorTracker : MonoBehaviour
         var head = new Rect(r.x, r.y, w, 24);
         FrameStreamer.DrawRect(head, flash && Mathf.Repeat(Time.time * 2f, 1f) < 0.5f
             ? new Color(0.85f, 0.05f, 0.05f, 0.95f) : new Color(0.55f, 0.05f, 0.05f, 0.95f));
-        GUI.Label(new Rect(r.x + 8, r.y + 3, w, 20), $"RESCUE TARGET #{s.id} : FOUND   (신뢰도 {s.conf:0.00})");
+        Hud.Label(new Rect(r.x + 8, r.y + 3, w, 20), $"RESCUE TARGET #{s.id} : FOUND   (신뢰도 {s.conf:0.00})");
 
-        GUI.Label(new Rect(r.x + 8, r.y + 30, w, 20), $"Location : {s.latlon}");
+        Hud.Label(new Rect(r.x + 8, r.y + 30, w, 20), $"Location : {s.latlon}");
         string status;
         switch (s.stage)
         {
@@ -482,10 +483,10 @@ public class SurvivorTracker : MonoBehaviour
                 status = s.noVictim ? "현장 확인: 조난자 없음 (오탐)" : "기지 도착 ✓  이송 완료";
                 break;
         }
-        GUI.Label(new Rect(r.x + 8, r.y + 52, w - 16, 20), status);
+        Hud.Label(new Rect(r.x + 8, r.y + 52, w - 16, 20), status);
         if (!string.IsNullOrEmpty(s.snapshot))
-            GUI.Label(new Rect(r.x + 8, r.y + 74, w - 16, 20), $"사진: {s.snapshot}");
-        GUI.Label(new Rect(r.x + 8, r.y + 94, w - 16, 20), $"발견 {_confirmed.Count}명  |  출동 {CountStage(Stage.Dispatched)}  |  구조 중 {CountStage(Stage.Arrived)}  |  이송 {CountStage(Stage.Evacuating)}  |  완료 {_confirmed.FindAll(x => x.stage == Stage.Done && !x.noVictim).Count}");
+            Hud.Label(new Rect(r.x + 8, r.y + 74, w - 16, 20), $"사진: {s.snapshot}");
+        Hud.Label(new Rect(r.x + 8, r.y + 94, w - 16, 20), $"발견 {_confirmed.Count}명  |  출동 {CountStage(Stage.Dispatched)}  |  구조 중 {CountStage(Stage.Arrived)}  |  이송 {CountStage(Stage.Evacuating)}  |  완료 {_confirmed.FindAll(x => x.stage == Stage.Done && !x.noVictim).Count}");
     }
 
     int CountStage(Stage st) => _confirmed.FindAll(x => x.stage == st).Count;
@@ -498,7 +499,7 @@ public class SurvivorTracker : MonoBehaviour
         var r = new Rect(10, Screen.height - h - 10, w, h);
         FrameStreamer.DrawRect(r, new Color(0.03f, 0.05f, 0.08f, 0.8f));
         int tp = _confirmed.FindAll(x => x.IsTrue(gtMatchRadius)).Count;
-        GUI.Label(new Rect(r.x + 8, r.y + 3, w, 20), $"구조 요청 기록   (시뮬레이션 검증: 정탐 {tp}/{_confirmed.Count}, 걸러낸 박스 {Rejected})");
+        Hud.Label(new Rect(r.x + 8, r.y + 3, w, 20), $"구조 요청 기록   (시뮬레이션 검증: 정탐 {tp}/{_confirmed.Count}, 걸러낸 박스 {Rejected})");
         for (int i = 0; i < n; i++)
         {
             var s = _confirmed[_confirmed.Count - 1 - i];
@@ -506,7 +507,7 @@ public class SurvivorTracker : MonoBehaviour
                       : s.stage == Stage.Arrived ? "구조 중" : s.stage == Stage.Evacuating ? "이송 중"
                       : s.noVictim ? "조난자 없음" : "이송 완료";
             string gt = s.gtDist < 0 ? "" : s.IsTrue(gtMatchRadius) ? "  검증 ✓" : "  검증 ✗(오탐)";
-            GUI.Label(new Rect(r.x + 8, r.y + 24 + i * lh, w, lh), $"#{s.id}  {s.latlon}   [{st}]{gt}");
+            Hud.Label(new Rect(r.x + 8, r.y + 24 + i * lh, w, lh), $"#{s.id}  {s.latlon}   [{st}]{gt}");
         }
     }
 
@@ -571,7 +572,7 @@ public class SurvivorTracker : MonoBehaviour
             _small = new GUIStyle(GUI.skin.label) { fontSize = 10, fontStyle = FontStyle.Bold };
             _small.normal.textColor = Color.white;     // 회색 기본 글씨는 지도 위에서 안 보임
         }
-        GUI.Label(new Rect(r.x + 3, r.y + 1, r.width, 14), "MAP  [M]", _small);
+        Hud.Label(new Rect(r.x + 3, r.y + 1, r.width, 14), "MAP  [M]", _small);
         DrawLegend(new Vector2(r.x, r.yMax + 2));
     }
 
@@ -599,7 +600,7 @@ public class SurvivorTracker : MonoBehaviour
             Dot(new Vector2(x + dot / 2f, cy), dot, it.col, it.border);
             x += dot + 4f;
             float tw = _small.CalcSize(new GUIContent(it.label)).x;
-            GUI.Label(new Rect(x, at.y + 2f, tw + 2f, h - 2f), it.label, _small);
+            Hud.Label(new Rect(x, at.y + 2f, tw + 2f, h - 2f), it.label, _small);
             x += tw + gap;
         }
     }

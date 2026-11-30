@@ -9,6 +9,8 @@
 //            (충돌체가 없는 벽·판·잔해에 가려져도 정확). 보이는 비율 10%↑ 또는 400 px↑, 높이 10 px↑
 //            일부만 보이는데 라벨 기준에 못 미치는 사람(150 px↑)이 있는 장면은 버린다 (애매한 라벨 방지)
 //   빈 장면: 약 15% (사람이 없는 장면도 학습해야 오탐이 줄어듦)
+//   SAR > Generate Hard Negatives (Debris): 사람이 없는 장면만, 75%는 잔해(판·덩어리·철근·쓰러진 기둥)를 2.5~25 m에서 겨냥
+//            → SARBridge/dataset_negatives (2026-11-30: 납작한 콘크리트 판을 누운 사람으로 오탐 → 재학습용)
 //
 // 출력: SARBridge/dataset/{images,labels}/{train,val}/s<시드>_<번호>.{jpg,txt}
 //       SARBridge/dataset/meta.jsonl  (장면·사람별 정보: 자세, 실내, 깔림, 거리, 보이는 비율 → 자세별 평가용)
@@ -39,6 +41,7 @@ public static class SarDatasetGenerator
         public float victimDensity = 1.6f;
         public float emptyFraction = 0.15f;
         public float mixamoShare = 0.5f;   // 누운 조난자 중 Mixamo 모델 비율 (Assets/People/Mixamo에 FBX가 있을 때)
+        public bool debrisNegatives;       // 빈 장면의 카메라를 잔해 쪽으로 겨냥 (emptyFraction = 1과 함께 사용)
     }
 
     const int W = 1280, H = 720;
@@ -64,6 +67,18 @@ public static class SarDatasetGenerator
         trainSeeds = new[] { 101 },
         valSeeds = new[] { 201 },
         framesPerSeed = 16,
+    });
+
+    // 잔해를 겨냥한 사람 없는 장면만 (학습 도시와 다른 시드: 학습 111~116, 검증 211). 1,050장
+    [MenuItem("SAR/Generate Hard Negatives (Debris)")]
+    static void GenerateNegatives() => Begin(new Config
+    {
+        outName = "dataset_negatives",
+        trainSeeds = new[] { 111, 112, 113, 114, 115, 116 },
+        valSeeds = new[] { 211 },
+        framesPerSeed = 150,
+        emptyFraction = 1f,
+        debrisNegatives = true,
     });
 
     [MenuItem("SAR/Cancel Training Data")]
@@ -248,6 +263,8 @@ public static class SarDatasetGenerator
         public RectInt[] box;
     }
 
+    static readonly HashSet<string> DebrisNames = new HashSet<string> { "Chunk", "Rebar", "LeaningSlab", "Debris", "FallenPole", "BrokenSlab" };
+
     class SeedRun
     {
         public readonly int seed;
@@ -261,6 +278,7 @@ public static class SarDatasetGenerator
         readonly int _emptyQuota;
         readonly List<Person> _people = new List<Person>();
         readonly List<Bounds> _buildings = new List<Bounds>();
+        readonly List<Bounds> _debris = new List<Bounds>();    // 잔해 (debrisNegatives일 때 카메라가 겨냥)
         readonly Vector3[] _viewpoints;
         readonly float _area;
         readonly int _solidMask, _victimMask;
@@ -365,6 +383,11 @@ public static class SarDatasetGenerator
                         _buildings.Add(b);
                     }
 
+            // 잔해 (SarCityBuilder.ClutterNames와 같은 이름)
+            if (job.cfg.debrisNegatives)
+                foreach (var t in Object.FindObjectsByType<Transform>(FindObjectsInactive.Exclude, FindObjectsSortMode.None))
+                    if (DebrisNames.Contains(t.name) && t.TryGetComponent<Renderer>(out var dr)) _debris.Add(dr.bounds);
+
             // 로봇 탐색 지점 = 실제 로봇이 서 있을 만한 곳
             var robot = Object.FindFirstObjectByType<RobotController>();
             var vps = new List<Vector3>();
@@ -412,7 +435,8 @@ public static class SarDatasetGenerator
             _black = new Material(unlit) { hideFlags = HideFlags.HideAndDontSave };
             _black.SetColor("_BaseColor", Color.black);
 
-            Debug.Log($"[SAR] 시드 {seed} ({split}): 조난자 {_people.Count}명, 건물 {_buildings.Count}채, 탐색 지점 {_viewpoints.Length}곳");
+            Debug.Log($"[SAR] 시드 {seed} ({split}): 조난자 {_people.Count}명, 건물 {_buildings.Count}채, 탐색 지점 {_viewpoints.Length}곳" +
+                      (job.cfg.debrisNegatives ? $", 잔해 {_debris.Count}개" : ""));
         }
 
         float R(float a, float b) => a + (float)_rng.NextDouble() * (b - a);
@@ -482,6 +506,24 @@ public static class SarDatasetGenerator
                     s.mode = "target";
                     s.target = best;
                     person.views++;
+                    return true;
+                }
+            }
+
+            // 잔해 겨냥 (사람 없는 장면 전용): 누운 사람처럼 보이는 납작한 판·덩어리를 여러 거리·각도에서
+            if (wantEmpty && _job.cfg.debrisNegatives && _debris.Count > 0 && P(0.75f))
+            {
+                for (int tries = 0; tries < 40; tries++)
+                {
+                    var center = _debris[_rng.Next(_debris.Count)].center;
+                    float d = Mathf.Exp(R(Mathf.Log(2.5f), Mathf.Log(25f)));
+                    var dir = Quaternion.Euler(0, R(0f, 360f), 0) * Vector3.forward;
+                    if (!EyeAt(center + dir * d, out var eye)) continue;
+                    var look = Quaternion.LookRotation(center - eye);
+                    s.rot = look * Quaternion.Euler(R(-0.3f, 0.3f) * vfov, R(-0.38f, 0.38f) * hfov, 0) * Quaternion.Euler(0, 0, R(-3f, 3f));
+                    s.pos = eye;
+                    s.mode = "debris";
+                    s.target = -1;
                     return true;
                 }
             }

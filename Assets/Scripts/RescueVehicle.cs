@@ -1,7 +1,10 @@
 // 구급차: 경로 주행, 경광등 점멸, 도착 시 구조대원 하차
 //   - 로봇이 앞을 막으면 정지 (로봇이 비켜 줌)
 //   - 다른 구급차: 같은 방향이면 뒤따라가고, 서 있는 차가 길을 막으면 반대 차선으로 비켜 지나감.
-//     서로 막으면 먼저 출동한 차가 먼저 간다 (2026-11-29: 동시에 출동한 두 대가 겹쳐 달림)
+//     서로 막으면 우선순위가 낮은 차가 갓길 쪽으로 후진해 길을 비켜 줌 (Yield).
+//     우선순위: 환자를 태우고 복귀 > 출동 > 빈 차로 복귀, 같으면 먼저 출동한 차.
+//     2026-11-30: 교착을 풀려고 겹침을 허용하던 규칙(2초 뒤 0 m, 6초 뒤·순환 10초 뒤 그냥 통과)을 없앰 → 어떤 경우에도 겹치지 않음
+//   - 기지: 복귀하는 차는 기지 20 m 앞에서 바로 들어가 사라짐 (나가는 차와 기지 앞에서 겹치던 문제)
 //   - 바퀴 4곳의 지면 높이로 차체 높이·기울기, 잔해를 넘을 때 덜컹
 
 using System;
@@ -17,6 +20,8 @@ public class RescueVehicle : MonoBehaviour
     public float speed = 9f;
     public float lane = 2.4f;               // 도로 중심선에서 오른쪽으로 비켜 주행 (로봇은 중심선)
     public float clearance = 0.3f;          // 로봇과 비켜 지나갈 때 최소 간격 (m)
+    public float robotStopGap = 0.6f;       // 이동 직전 안전장치: 로봇 차체와 이보다 가까워지면 멈춤
+    public float parkRobotGap = 2.5f;       // 출동 중 로봇이 차체에서 이보다 가까우면 그 자리에 정차하지 않고 지나가길 기다림 (최대 15초)
     public float earlyArriveDistance = 12f; // 목적지 이만큼 앞에서 막히면 그 자리에 정차 (구조대원이 걸어감)
     /// <summary>앞으로 갈 경로에 로봇이 있어 멈춰 있음.</summary>
     public bool Waiting { get; private set; }
@@ -300,7 +305,17 @@ public class RescueVehicle : MonoBehaviour
         if (_robot != null) _minGap = Mathf.Min(_minGap, GapTo(_robot.transform.position, RobotHalfWidth));
         foreach (var v in All)
             if (v != null && v != this)
-                _minCarGap = Mathf.Min(_minCarGap, BodyGap(transform.position, Flat(Fwd).normalized, v));
+            {
+                float g = BodyGap(transform.position, Flat(Fwd).normalized, v);
+                _minCarGap = Mathf.Min(_minCarGap, g);
+                if (g < 0f && _overlapLogged != v)
+                {
+                    // 진단: 처음 겹친 순간의 두 차 상태 (어디서 왜 겹치는지)
+                    _overlapLogged = v;
+                    Debug.Log($"[SAR] {name}: {v.name}와(과) 겹침 {g:0.00} m | 나 {P(transform.position)} {(Returning ? "복귀" : "출동")} 속도 {_speedNow:0.0} 차선이동 {_shift:0.0} " +
+                              $"| 상대 {P(v.transform.position)} {(v.Arrived ? "정차" : v.Returning ? "복귀" : "출동")} 속도 {v.SpeedNow:0.0}");
+                }
+            }
 
         Vector3 target = LaneTarget(_i, _shift);
         Vector3 to = target - transform.position;
@@ -387,6 +402,18 @@ public class RescueVehicle : MonoBehaviour
         _heldTime = HeldBy != null ? _heldTime + dt : 0f;
         if (HeldBy != null && !wasHeld) Debug.Log($"[SAR] {name}: 앞에 {HeldBy.name}이(가) 있어 정지");
 
+        // 기지 20 m 앞이면 바로 들어감 (기지 앞에서 나가는 차와 겹치지 않게)
+        if (Returning && RemainingDistance < 20f) { Arrive(); return; }
+
+        // 비켜 주는 중이면 그것만 한다
+        if (_yieldTo != null) { YieldStep(dt); return; }
+        // 서로 기다리며 막힘(두 대가 서로를, 또는 순환) → 우선순위가 낮으면 비켜 줌
+        if (HeldBy != null && _heldTime > 3f && (HeldBy.HeldBy == this || CycleLeader() != null) && ShouldYield(HeldBy))
+        {
+            StartYield(HeldBy);
+            return;
+        }
+
         bool stop = Waiting || HeldBy != null || _crewWait;
         float wantSpeed = stop ? 0f : Mathf.Min(speed * Mathf.Max(brake, 0.15f), cap);
         _speedNow = Mathf.MoveTowards(_speedNow, wantSpeed, (stop ? Decel : 6f) * dt);
@@ -414,7 +441,7 @@ public class RescueVehicle : MonoBehaviour
                 _crewClear = ResumeDelay;
             }
             // 목적지 근처(30 m)에서만 그 자리에 세움 — 멀리서 차선에 세우면 그 차가 뒤차를 또 막아 줄이 생김 (2026-11-29)
-            if (!Returning && _stoppedTime > 10f && RemainingDistance < 30f)
+            if (!Returning && _stoppedTime > 10f && RemainingDistance < 30f && CanParkHere())
             {
                 Debug.Log($"[SAR] {name}: {why} 때문에 10초 넘게 막혀 {RemainingDistance:0} m 앞에 정차 (구조대원이 걸어감)");
                 Arrive();
@@ -423,7 +450,7 @@ public class RescueVehicle : MonoBehaviour
             // 조난자 가까이에서 로봇(조난자를 확인하느라 서 있음)이나 다른 구급차에 막히면 여기 세우고 구조대원이 걸어간다.
             // 기지에 거의 다 와서 막히면 그 자리에서 복귀 처리.
             bool nearEnd = Returning ? RemainingDistance < 18f : RemainingDistance < earlyArriveDistance;
-            if (nearEnd && (WaitTime > 1.5f || _heldTime > 1.2f))
+            if (nearEnd && (WaitTime > 1.5f || _heldTime > 1.2f) && CanParkHere())
             {
                 Debug.Log($"[SAR] {name}: {(Waiting ? "로봇" : HeldBy != null ? HeldBy.name : "?")}이(가) 길을 막고 있어 {RemainingDistance:0} m 앞에 정차");
                 Arrive();
@@ -439,7 +466,7 @@ public class RescueVehicle : MonoBehaviour
 
         if (to.magnitude < (last ? 0.6f : 1.5f))
         {
-            if (last) { Arrive(); return; }
+            if (last) { if (CanParkHere()) Arrive(); else _speedNow = 0f; return; }
             _i++;
             return;
         }
@@ -455,13 +482,14 @@ public class RescueVehicle : MonoBehaviour
         //           (2026-11-29: 세워 둔 차 옆에서 추월하던 차가 1분 넘게 멈춤)
         Vector3 fNew = Flat(newHeading * Vector3.forward).normalized, fCur = Flat(Fwd).normalized;
 
-        // 로봇도 같은 안전장치: 로봇 차체와 0.2 m 안으로 더 가까워지면 움직이지 않음
+        // 로봇도 같은 안전장치: 로봇 차체와 robotStopGap 안으로 더 가까워지면 움직이지 않음
         // (갓길로 들어가는 마지막 구간에서 서 있는 로봇과 겹침, 2026-11-29 -0.34 m)
+        // 2026-11-30: 0.2 → 0.6 m. 0.2 m까지 붙은 뒤 그 자리에 정차해 로봇이 차와 들것 사이에 갇힘
         if (_robot != null)
         {
             Vector3 rp = _robot.transform.position;
             float rNew = GapAt(newPos, fNew, rp, RobotHalfWidth), rCur = GapAt(transform.position, fCur, rp, RobotHalfWidth);
-            if (rNew < 0.2f && rNew < rCur - 1e-4f)
+            if (rNew < robotStopGap && rNew < rCur - 1e-4f)
             {
                 if (!Waiting) Debug.Log($"[SAR] {name}: 로봇에 너무 가까워 정지 (간격 {rCur:0.00} m)");
                 Waiting = true;
@@ -470,15 +498,30 @@ public class RescueVehicle : MonoBehaviour
                 return;
             }
         }
-        bool escape = (_stuckTime > 6f && Returning) || (_cycleLeader && _cycleTime > 10f);
-        if (escape && _cycleLeader && _cycleTime - dt <= 10f) Debug.Log($"[SAR] {name}: 순환이 10초 넘게 안 풀려 그대로 빠져나감");
-        if (!escape)
-            foreach (var v in All)
+
+        // 사람도 같은 안전장치: 구조대원·들것·조난자와 0.3 m 안으로 더 가까워지면 움직이지 않음 (교착 풀기 예외 없음)
+        // (2026-11-30: 길의 구조대원을 반대 차선으로 비켜 가는 중 차선을 옮기며 구조대원을 깔고 지나감 —
+        //  CrewInPath는 옮겨 갈 차선만 보고, 이동 직전 검사는 구급차·로봇만 했음)
+        float pNew = PersonGap(newPos, fNew, out var person), pCur = PersonGap(transform.position, fCur, out _);
+        if (pNew < 0.3f && pNew < pCur - 1e-4f)
+        {
+            if (!_crewWait && Time.time - _lastPersonLog > 5f)     // 같은 차는 5초에 한 번만 (1초에 두 번씩 반복되던 로그)
+            {
+                _lastPersonLog = Time.time;
+                Debug.Log($"[SAR] {name}: 사람({person.name})에 너무 가까워 정지 (간격 {pCur:0.00} m)");
+            }
+            _crewWait = true;
+            _crewClear = 0f;
+            _speedNow = 0f;
+            return;
+        }
+        // 다른 구급차: 어떤 경우에도 겹치지 않음 (교착은 우선순위가 낮은 차가 비켜 줘서 푼다)
+        foreach (var v in All)
             {
                 if (v == null || v == this) continue;
                 float gNew = BodyGap(newPos, fNew, v), gCur = BodyGap(transform.position, fCur, v);
-                bool yieldsToMe = v.HeldBy == this && _seq < v._seq;    // 상대가 나를 기다리는 중이면 겹치지만 않게
-                float limit = yieldsToMe ? 0.05f : (_stuckTime > 2f || _cycleLeader) ? 0f : 0.3f;
+                bool yieldsToMe = v.HeldBy == this || v._yieldTo == this;   // 상대가 나를 기다리거나 비켜 주는 중이면 닿지만 않게
+                float limit = yieldsToMe ? 0.05f : 0.3f;
                 if (gNew < limit && gNew < gCur - 1e-4f)
                 {
                     if (HeldBy != v) Debug.Log($"[SAR] {name}: {v.name}에 너무 가까워 정지 (간격 {gCur:0.00} m)");
@@ -493,12 +536,12 @@ public class RescueVehicle : MonoBehaviour
                     _speedNow = 0f;
                     _stuckTime += dt;
                     _lastHardBlock = Time.time;
-                    if (_stuckTime > 6f && !Returning && RemainingDistance < 30f)
+                    if (_stuckTime > 6f && !Returning && RemainingDistance < 30f && CanParkHere())
                     {
                         Debug.Log($"[SAR] {name}: {v.name} 옆에서 6초 넘게 막혀 {RemainingDistance:0} m 앞에 정차 (구조대원이 걸어감)");
                         Arrive();
                     }
-                    else if (_stuckTime > 6f) Debug.Log($"[SAR] {name}: {v.name} 옆에서 6초 넘게 막혀 복귀 경로로 빠져나감");
+                    else if (_stuckTime > 2.5f && ShouldYield(v)) StartYield(v);
                     return;
                 }
             }
@@ -509,6 +552,78 @@ public class RescueVehicle : MonoBehaviour
     }
 
     float _stuckTime;                       // 다른 구급차 때문에 움직이지 못한 시간 (교착 풀기용)
+    bool _hasPatient;                       // 조난자를 태우고 복귀 중
+    float _lastPersonLog = -99f;            // 사람 때문에 정지 로그를 마지막으로 남긴 시각
+    RescueVehicle _yieldTo;                 // 길을 비켜 주는 상대
+    float _yieldTime, _yieldMoved;
+    RescueVehicle _overlapLogged;           // 겹침 진단 로그를 한 번만
+
+    /// <summary>서로 막혔을 때 누가 먼저 가나: 환자 태운 복귀 2 > 출동 1 > 빈 차 복귀 0.</summary>
+    int Priority => Returning ? (_hasPatient ? 2 : 0) : 1;
+
+    /// <summary>v와 서로 막혔을 때 내가 비켜야 하는지 (서 있는 차·이미 비키는 차에는 비키지 않음 — 둘이 동시에 비키지 않게).</summary>
+    bool ShouldYield(RescueVehicle v) =>
+        v != null && !v.Arrived && v._yieldTo != this &&
+        (Priority < v.Priority || (Priority == v.Priority && _seq > v._seq));
+
+    void StartYield(RescueVehicle v)
+    {
+        _yieldTo = v;
+        _yieldTime = _yieldMoved = 0f;
+        HeldBy = null;
+        Debug.Log($"[SAR] {name}: {v.name}와(과) 서로 막힘 → 우선순위가 낮아 갓길 쪽으로 비켜 줌");
+    }
+
+    /// <summary>
+    /// 비켜 주기: 갓길 쪽(오른쪽)으로 비스듬히 천천히 후진 (최대 8 m). 상대가 지나가거나 내 앞이 비면 끝.
+    /// 뒤·옆에 벽·차·로봇·사람이 있으면 그 방향으로는 움직이지 않는다.
+    /// </summary>
+    void YieldStep(float dt)
+    {
+        var v = _yieldTo;
+        _yieldTime += dt;
+        _speedNow = 0f;
+        Vector3 f = Flat(Fwd).normalized, r = Vector3.Cross(Vector3.up, f);
+        bool gone = v == null || !v.isActiveAndEnabled ||
+                    (BodyGap(transform.position, f, v) > 3f && v.VehicleInPath(0f, v._shift) != this && VehicleInPath(0f, _shift) != v);
+        if (gone || _yieldTime > 25f)
+        {
+            if (!gone) Debug.Log($"[SAR] {name}: {v.name}에게 25초 비켜 줬지만 안 풀림 → 다시 시도");
+            _yieldTo = null;
+            _stuckTime = 0f;
+            _cycleUntil = -1f;
+            return;
+        }
+        if (_yieldMoved >= 8f) return;
+        // 뒤로 + 갓길 쪽(오른쪽), 막히면 뒤로만
+        foreach (var dir in new[] { -f * 1.4f + r * 0.7f, -f * 1.4f })
+        {
+            Vector3 np = transform.position + dir * dt;
+            if (!FreeAt(np, f)) continue;
+            transform.position = np;
+            _yieldMoved += dir.magnitude * dt;
+            return;
+        }
+    }
+
+    /// <summary>차체를 p(방향 f)에 둬도 되는지: 다른 구급차와 겹치지 않고(0.3 m, 멀어지는 건 허용), 로봇·사람·벽과 닿지 않음.</summary>
+    bool FreeAt(Vector3 p, Vector3 f)
+    {
+        Vector3 cur = transform.position, fc = Flat(Fwd).normalized;
+        foreach (var o in All)
+        {
+            if (o == null || o == this) continue;
+            float gNew = BodyGap(p, f, o);
+            if (gNew < 0.3f && gNew < BodyGap(cur, fc, o) - 1e-4f) return false;
+        }
+        if (_robot != null && GapAt(p, f, _robot.transform.position, RobotHalfWidth) < robotStopGap &&
+            GapAt(p, f, _robot.transform.position, RobotHalfWidth) < GapAt(cur, fc, _robot.transform.position, RobotHalfWidth)) return false;
+        float pn = PersonGap(p, f, out _);
+        if (pn < 0.3f && pn < PersonGap(cur, fc, out _)) return false;
+        // 벽·큰 잔해 (바닥에서 0.6 m 위, 사람 레이어 제외)
+        return !Physics.CheckBox(Flat(p) + Vector3.up * (_bodyY + 1.2f), new Vector3(HalfWidth, 0.6f, HalfLength),
+                                 Quaternion.LookRotation(f), GroundMask, QueryTriggerInteraction.Ignore);
+    }
     float _backed;                          // 구조대원에게 길을 내주려고 물러난 거리
 
     bool CrewNearFront()
@@ -558,6 +673,63 @@ public class RescueVehicle : MonoBehaviour
     }
     float _lastHardBlock = -99f;
     float _stoppedTime, _lastStopLog;       // 멈춰 서 있는 시간 (이유 상관없이)
+
+    float _parkWait;
+    bool _parkWaitLogged;
+
+    /// <summary>
+    /// 출동 중 지금 자리에 정차해도 되는지. 로봇이 차체 parkRobotGap 안에 있으면 서서 로봇이 지나가길 기다린다
+    /// (2026-11-30: 구조대원에 막혀 로봇 0.23 m 옆에 정차 → 로봇이 차와 들것 사이에 끼어 계속 부딪힘).
+    /// 15초 넘게 안 비키면 교착을 피하려고 그냥 정차.
+    /// </summary>
+    bool CanParkHere()
+    {
+        if (Returning || _robot == null) return true;
+        float g = GapAt(transform.position, Flat(Fwd).normalized, _robot.transform.position, RobotHalfWidth);
+        if (g >= parkRobotGap || _parkWait > 15f)
+        {
+            _parkWait = 0f;
+            _parkWaitLogged = false;
+            return true;
+        }
+        _parkWait += Time.deltaTime;
+        if (!_parkWaitLogged)
+        {
+            _parkWaitLogged = true;
+            Debug.Log($"[SAR] {name}: 로봇이 {g:0.0} m 옆에 있어 정차하지 않고 지나가길 기다림");
+        }
+        return false;
+    }
+
+    static readonly Dictionary<Transform, Vector3> VictimCenters = new Dictionary<Transform, Vector3>();
+    static Transform _peopleRoot;
+
+    /// <summary>
+    /// 차체(중심 c, 방향 f)와 가장 가까운 사람 사이 거리: 걸어 다니는 구조대원·들것·부축받는 조난자(반지름 0.45 m)와
+    /// 아직 구조되지 않은 조난자(몸 중심, 누운 키를 감안해 반지름 0.9 m).
+    /// </summary>
+    float PersonGap(Vector3 c, Vector3 f, out Transform who)
+    {
+        float best = float.MaxValue;
+        who = null;
+        foreach (var t in Rescuers)
+        {
+            if (t == null || !t.gameObject.activeInHierarchy) continue;
+            float g = GapAt(c, f, t.position, 0.45f);
+            if (g < best) { best = g; who = t; }
+        }
+        if (_peopleRoot == null) _peopleRoot = GameObject.Find("People")?.transform;
+        if (_peopleRoot != null)
+            foreach (Transform t in _peopleRoot)
+            {
+                if (!t.gameObject.activeInHierarchy || Rescuers.Contains(t)) continue;
+                // 쓰러진 조난자는 움직이지 않으므로 중심을 한 번만 계산
+                if (!VictimCenters.TryGetValue(t, out var vc)) VictimCenters[t] = vc = RescueCrew.VictimCenter(t);
+                float g = GapAt(c, f, vc, 0.9f);
+                if (g < best) { best = g; who = t; }
+            }
+        return best;
+    }
 
     /// <summary>차체(중심 c, 방향 f)와 점 p(반지름 radius) 사이 거리 (0 이하면 겹침).</summary>
     static float GapAt(Vector3 c, Vector3 f, Vector3 p, float radius) => BoxDist(Flat(c), f, Flat(p)) - radius;
@@ -654,7 +826,8 @@ public class RescueVehicle : MonoBehaviour
         {
             Debug.Log($"[SAR] {name}: 기지 도착");
             onReturned?.Invoke();
-            Destroy(gameObject, 2f);
+            gameObject.SetActive(false);    // 바로 기지 안으로 (2초 서 있으면 나가는 차와 겹침)
+            Destroy(gameObject);
             return;
         }
         // 구조대원 2명이 들것을 들고 하차 → 조난자 구조 → 탑승하면 기지로 복귀
@@ -663,6 +836,7 @@ public class RescueVehicle : MonoBehaviour
         Crew.Begin(this, victim, found =>
         {
             onLoaded?.Invoke(found);
+            _hasPatient = found;
             ReturnToBase();
         });
         onArrived?.Invoke();

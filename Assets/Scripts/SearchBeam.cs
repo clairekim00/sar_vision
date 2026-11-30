@@ -13,6 +13,10 @@ public class SearchBeam : MonoBehaviour
     public float innerAlpha = 0.10f;
     public bool flicker = true;
 
+    // 2026-11-30: "너무 게임처럼 보임" → 빛줄기를 약 1/3로 옅게, 깜빡임 없앰 (LED 탐조등은 깜빡이지 않음).
+    // 씬에 저장된 outerAlpha·innerAlpha·flicker 값과 상관없이 적용되도록 코드에서 곱함.
+    const float Subtle = 0.35f;
+
     Light _light;
     Renderer[] _beams;
     float _baseIntensity;
@@ -25,8 +29,8 @@ public class SearchBeam : MonoBehaviour
         float half = _light.spotAngle * 0.5f;
         _beams = new[]
         {
-            MakeCone("BeamOuter", half * 0.95f, outerAlpha, mat),
-            MakeCone("BeamInner", half * 0.45f, innerAlpha, mat),
+            MakeCone("BeamOuter", half * 0.95f, outerAlpha * Subtle, mat),
+            MakeCone("BeamInner", half * 0.45f, innerAlpha * Subtle, mat),
         };
     }
 
@@ -34,7 +38,7 @@ public class SearchBeam : MonoBehaviour
     {
         bool on = _light.enabled;
         foreach (var b in _beams) if (b != null) b.enabled = on;
-        if (on && flicker) _light.intensity = _baseIntensity * (0.96f + 0.04f * Mathf.PerlinNoise(Time.time * 6f, 0f));
+        _light.intensity = _baseIntensity;
     }
 
     Renderer MakeCone(string name, float halfAngle, float alpha, Material mat)
