@@ -32,7 +32,13 @@ TEXTURES = {
     "Asphalt": "asphalt_02",
     "Ground": "dirty_concrete",            # 먼지 덮인 바닥
     "Rust": "rust_coarse_01",              # 불탄 차
+    # 로봇 (2026-11-30: 단색 → 실사 재질)
+    "RobotPaint": "metal_plate_02",        # 도장된 차체 패널 (긁힘·얼룩은 노멀·거칠기만 쓰고 색은 SarRobotBuilder가 정함)
+    "RobotMetal": "metal_plate",           # 맨 금속 (바퀴·구동륜·마스트)
+    "RobotRubber": "rubberized_track",     # 고무 궤도
 }
+# 색을 빼고 무늬(긁힘·얼룩·요철)만 남길 텍스처: 목표 평균 밝기, 무늬 대비. 색은 Unity 재질 tint가 정함 (원본은 albedo_src.jpg)
+NEUTRAL = {"RobotPaint": (0.90, 1.6), "RobotMetal": (0.55, 1.0), "RobotRubber": (0.25, 1.2)}
 HDRI = "kloppenheim_01_puresky"            # 흐린 해질녘 하늘
 
 HEADERS = {"User-Agent": "sar-vision-asset-fetch"}
@@ -53,7 +59,18 @@ def fetch_texture(asset_id: str, out: Path) -> None:
     rough = np.asarray(Image.open(io.BytesIO(get(files["Rough"][RES]["jpg"]["url"]))).convert("L"), dtype=np.uint8)
     ms = np.zeros((*rough.shape, 4), np.uint8)
     ms[..., 3] = 255 - rough                       # URP: 알파 = 매끄러움
+    if "Metal" in files:                           # 금속 텍스처: R = 금속도
+        ms[..., 0] = np.asarray(Image.open(io.BytesIO(get(files["Metal"][RES]["jpg"]["url"]))).convert("L"), dtype=np.uint8)
     Image.fromarray(ms, "RGBA").save(out / "ms.png")
+
+
+def neutralize(out: Path, mean: float, contrast: float) -> None:
+    src = out / "albedo_src.jpg"
+    if not src.exists():
+        (out / "albedo.jpg").rename(src)
+    lum = np.asarray(Image.open(src).convert("L"), np.float32) / 255
+    grey = np.clip(mean + (lum - lum.mean()) * contrast, 0, 1)
+    Image.fromarray((grey * 255).astype(np.uint8), "L").convert("RGB").save(out / "albedo.jpg", quality=92)
 
 
 def main() -> None:
@@ -67,6 +84,8 @@ def main() -> None:
             continue
         print(f"  받는 중 {name} ← {asset_id}")
         fetch_texture(asset_id, dst)
+        if name in NEUTRAL:
+            neutralize(dst, *NEUTRAL[name])
 
     sky = root / "Sky" / "sky.hdr"
     if not sky.exists():

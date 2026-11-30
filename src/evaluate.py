@@ -29,7 +29,7 @@ from pathlib import Path
 import cv2
 import numpy as np
 
-from src.config import BASE_MODEL, DEFAULT_MODEL, FINETUNED_MODEL, LOGS_DIR, MODELS_DIR, REAL_DIR, SIM_DIR, UNITY_BRIDGE_DIR, Settings, get_logger
+from src.config import BASE_MODEL, DEFAULT_MODEL, FINETUNED_MODEL, LOGS_DIR, MODELS_DIR, NEG_DIR, REAL_DIR, SIM_DIR, UNITY_BRIDGE_DIR, Settings, get_logger
 from src.dataset import load_meta
 from src.detector import Detector
 
@@ -242,6 +242,8 @@ def run(models: list[str], conf: float = 0.25, skip_real: bool = False, skip_vie
 
     if not sim:
         log.warning("합성 검증셋이 없습니다 (data/sim). 먼저 python main.py train 으로 데이터를 가져오세요.")
+    # 잔해를 겨냥한 사람 없는 장면 (학습에 안 쓴 검증 도시 211): 오탐만 본다
+    neg = sim_samples(NEG_DIR) if (NEG_DIR / "meta.jsonl").exists() else []
 
     report: dict = {"time": datetime.now().isoformat(timespec="seconds"), "conf": conf, "iou": IOU_MATCH, "models": {}}
     for name in models:
@@ -258,6 +260,8 @@ def run(models: list[str], conf: float = 0.25, skip_real: bool = False, skip_vie
             r["views"] = evaluate_views(det, conf, views_dir)
         if real:
             r["real"] = asdict(evaluate_boxes(det, real, conf))
+        if neg:
+            r["neg"] = asdict(evaluate_boxes(det, neg, conf))
         report["models"][name] = r
         del det
 
@@ -317,6 +321,14 @@ def print_report(report: dict) -> None:
                 row(k, [frac(v.get(k)) if v else "-" for v in vs])
 
     section("real", "실사 사진 COCO 128장 (성능 유지 확인)", [])
+
+    ns = [report["models"][n].get("neg") for n in names]
+    if any(ns):
+        first = next(r for r in ns if r)
+        print(f"\n[잔해 빈 장면] 사람 없이 잔해를 겨냥한 장면 {first['images']}장 (검증 도시), conf {conf}")
+        row("", names)
+        row("오탐/장", [f"{r['fp_per_image']:.2f}" if r else "-" for r in ns])
+        row("오탐이 있는 장면 비율", [f"{r['empty_fp_rate']:.1%}" if r else "-" for r in ns])
     print()
 
 

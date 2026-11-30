@@ -19,6 +19,8 @@ COCO로 학습된 yolo11n에서 시작해 '사람' 한 클래스만 다시 학�
     python -m src.train --skip-import --freeze 10 --coco-extra 4000 --name sar_person_real4k
                                              # 실사 비율 늘리기: COCO train2017 사람 사진 4,000장 추가
                                              # 앞 10개 층(backbone) 고정 → models/sar_person_freeze10.pt
+    python -m src.train --skip-import --freeze 10 --coco-extra 4000 --negatives --name sar_person_neg
+                                             # + 잔해를 겨냥한 사람 없는 장면 (Unity SAR > Generate Hard Negatives)
 학습 후 비교: python -m src.evaluate
 """
 
@@ -29,7 +31,7 @@ import shutil
 from datetime import datetime
 from pathlib import Path
 
-from src.config import FINETUNED_MODEL, MODELS_DIR, RUNS_DIR, SIM_DIR, UNITY_BRIDGE_DIR, get_logger, resolve_device
+from src.config import FINETUNED_MODEL, MODELS_DIR, NEG_DIR, RUNS_DIR, SIM_DIR, UNITY_BRIDGE_DIR, get_logger, resolve_device
 from src.dataset import check, import_unity, prepare_coco, prepare_coco_extra, write_mix_yaml, write_yaml
 
 log = get_logger(__name__)
@@ -143,6 +145,10 @@ def add_args(ap) -> None:
     ap.add_argument("--sim-only", action="store_true", help="실사(COCO) 사람 사진을 섞지 않음")
     ap.add_argument("--coco-extra", type=int, default=0,
                     help="COCO train2017 사람 사진 N장(+ 없는 사진 N/8)을 학습에 더함 (검증 세트는 그대로)")
+    ap.add_argument("--negatives", action="store_true",
+                    help="잔해를 겨냥한 사람 없는 장면(--neg-src)을 data/sim_neg로 가져와 학습에 더함 (검증 세트는 그대로)")
+    ap.add_argument("--neg-src", type=Path, default=UNITY_BRIDGE_DIR / "dataset_negatives",
+                    help="Unity SAR > Generate Hard Negatives (Debris) 결과 폴더")
 
 
 def run(args) -> Path:
@@ -161,7 +167,11 @@ def run(args) -> Path:
         data_yaml = import_unity(args.src, SIM_DIR)
     if not args.sim_only:
         extra = prepare_coco_extra(args.coco_extra) if args.coco_extra else None
-        data_yaml = write_mix_yaml(SIM_DIR, prepare_coco(), extra)
+        neg = None
+        if args.negatives:
+            import_unity(args.neg_src, NEG_DIR)
+            neg = NEG_DIR
+        data_yaml = write_mix_yaml(SIM_DIR, prepare_coco(), extra, neg)
     return train(data_yaml, base=args.base, epochs=args.epochs, imgsz=args.imgsz, batch=args.batch,
                  device=args.device, workers=args.workers, name=args.name, freeze=args.freeze)
 

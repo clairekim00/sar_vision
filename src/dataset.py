@@ -334,13 +334,16 @@ def prepare_coco_extra(n_persons: int, dst: Path = COCO_EXTRA_DIR, negatives: in
     return dst
 
 
-def write_mix_yaml(sim: Path = SIM_DIR, real: Path = COCO_PERSON_DIR, extra: Path | None = None) -> Path:
+def write_mix_yaml(sim: Path = SIM_DIR, real: Path = COCO_PERSON_DIR, extra: Path | None = None,
+                   negatives: Path | None = None) -> Path:
     """합성 + 실사를 함께 쓰는 data/mix.yaml. 검증도 둘 다 (best 모델을 고를 때 실사 성능도 반영).
 
     extra: 학습에만 더할 실사 폴더 (prepare_coco_extra). 검증 세트는 바뀌지 않는다.
+    negatives: 학습에만 더할 사람 없는 잔해 장면 (data/sim_neg). 검증 세트는 바뀌지 않는다 (이전 모델과 비교 가능하게).
     """
     sim, real = Path(sim).resolve(), Path(real).resolve()
     extra_line = f"  - {Path(extra).resolve()}/images/train\n" if extra else ""
+    extra_line += f"  - {Path(negatives).resolve()}/images/train\n" if negatives else ""
     yaml_path = DATA_DIR / "mix.yaml"
     names = "\n".join(f"  {k}: {v}" for k, v in CLASS_NAMES.items())
     yaml_path.write_text(
@@ -355,7 +358,8 @@ def write_mix_yaml(sim: Path = SIM_DIR, real: Path = COCO_PERSON_DIR, extra: Pat
         f"names:\n{names}\n",
         encoding="utf-8",
     )
-    log.info("데이터 설정 (합성 + 실사%s): %s", " + 추가 실사" if extra else "", yaml_path)
+    log.info("데이터 설정 (합성 + 실사%s%s): %s", " + 추가 실사" if extra else "",
+             " + 잔해 빈 장면" if negatives else "", yaml_path)
     return yaml_path
 
 
