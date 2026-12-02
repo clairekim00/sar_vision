@@ -4,6 +4,7 @@
 //   Unity → Python : [4바이트 big-endian 길이 N][N바이트 payload]
 //       payload[0] = 0 : 프레임  → [uint32 big-endian frameId][JPEG]
 //       payload[0] = 1 : 이벤트  → UTF-8 JSON (예: survivor_confirmed)
+//       payload[0] = 2 : 센서    → 라이다·주행 기록 (little-endian, 형식은 LidarSensor.cs)
 //   Python → Unity : [4바이트 big-endian 길이 N][N바이트 UTF-8 JSON]
 //       {"type":"detections","id":frameId,"w":1280,"h":720,"dets":[{"x1":..,"y1":..,"x2":..,"y2":..,"conf":..}]}
 //       {"type":"alert_ack","survivor_id":1,"snapshot":"..."}
@@ -91,6 +92,7 @@ public class FrameStreamer : MonoBehaviour
     int _latestRawId;
     readonly AutoResetEvent _wake = new AutoResetEvent(false);
     readonly ConcurrentQueue<string> _outEvents = new ConcurrentQueue<string>();
+    readonly ConcurrentQueue<byte[]> _outSensors = new ConcurrentQueue<byte[]>();   // 라이다·주행 기록 (payload[0] = 2)
     readonly ConcurrentQueue<SarMsg> _inMessages = new ConcurrentQueue<SarMsg>();
 
     // 프레임별 카메라 자세
@@ -153,6 +155,15 @@ public class FrameStreamer : MonoBehaviour
     {
         if (!_connected) return;
         _outEvents.Enqueue(json);
+        _wake.Set();
+    }
+
+    /// <summary>Python으로 센서 패킷(라이다·주행 기록, LidarSensor.cs 형식) 전송. 밀리면 오래된 것부터 버림.</summary>
+    public void SendSensor(byte[] body)
+    {
+        if (!_connected) return;
+        _outSensors.Enqueue(body);
+        while (_outSensors.Count > 20 && _outSensors.TryDequeue(out _)) { }
         _wake.Set();
     }
 
@@ -223,6 +234,7 @@ public class FrameStreamer : MonoBehaviour
                     client.NoDelay = true;
                     _stream = client.GetStream();
                     while (_outEvents.TryDequeue(out _)) { }
+                    while (_outSensors.TryDequeue(out _)) { }
                     _connected = true;
                     _status = "연결됨";
                     _receiver = new Thread(() => ReceiveLoop(_stream)) { IsBackground = true, Name = "FrameStreamer-recv" };
@@ -237,6 +249,8 @@ public class FrameStreamer : MonoBehaviour
                             var body = Encoding.UTF8.GetBytes(json);
                             WritePacket(header, 1, null, body);
                         }
+                        while (_outSensors.TryDequeue(out var sensor))
+                            WritePacket(header, 2, null, sensor);
 
                         byte[] raw; int id;
                         lock (_rawLock) { raw = _latestRaw; id = _latestRawId; _latestRaw = null; }
