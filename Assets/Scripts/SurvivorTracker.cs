@@ -37,7 +37,7 @@ public class SurvivorTracker : MonoBehaviour
     // 불빛 오탐 대책 (2026-11-29: 잔해 아래 불빛 하나가 5번 '생존자'로 확정됨)
     public float uncertainRadius = 5f;     // 깊이 센서가 박스 안 물체 표면을 못 찾아 바닥 기준으로 잡은 위치는 오차가 커서 넓게 묶음
     public float confirmPeakConf = 0.5f;   // 확정하려면 한 번은 이 신뢰도 이상 (정탐 70건 모두 0.50 이상, 오탐 일부는 0.31~0.49)
-    public float falseSpotRadius = 4f;     // 구조대가 '조난자 없음'이라고 확인한 자리 주변은 Play가 끝날 때까지 다시 확정하지 않음
+    public float falseSpotRadius = 8f;     // (2026-12-02: 4 → 8 m, 같은 잔해 더미를 방향만 바꿔 5~7 m 떨어진 자리로 다시 확정) 구조대가 '조난자 없음'이라고 확인한 자리 주변은 Play가 끝날 때까지 다시 확정하지 않음
     public int confirmHits = 4;
     public float minRange = 2.5f;          // 너무 가까운 물체(로봇 옆 잔해 등)는 제외
     public float minSize = 0.2f;           // 발·손만 보이는 경우도 허용          // 박스를 실제 크기(m)로 환산했을 때 사람 크기 범위

@@ -47,8 +47,18 @@ public class RescueVehicle : MonoBehaviour
     const float CarResumeMargin = 0.2f;     // 구급차 때문에 섰다가 다시 출발할 때 여유 (로봇·사람은 ResumeMargin)
     float _clearTime, _vehClearTime, _heldTime, _shiftClear;
     float _shift;                           // 추월 중 차선 이동 (오른쪽 +, 0 = 원래 차선)
-    bool _crewWait;                         // 앞에 구조대원이 있어 멈춤
+    bool _crewWait;                         // 앞에 구조대원이 있어 멈춤 (사람 안전장치에 걸린 경우 포함)
     float _crewClear;
+    // 사람 안전장치에 걸리게 한 '아직 구조되지 않은 조난자' (구조대원이면 null).
+    // 2026-12-02: 길에 누운 조난자 0.31 m 앞에서 9분 멈춤 — CrewInPath·CrewNearFront·Blocker가 구조대원만 봐서
+    // 반대 차선으로 옮겼다가 1초 뒤 '길이 비었다'며 돌아오기를 521번 반복, 후진도 안 함.
+    Transform _victimBlock;
+    Transform _passingVictim;               // 반대 차선으로 비켜 지나가는 중인 조난자
+    float _victimStuck;                     // 조난자 때문에 막혀 있는 시간 (멈췄다 조금 가다 다시 막히는 반복 포함)
+    bool _victimStuckLogged;
+    int _victimTries;                       // 조난자를 비켜 가려고 차선을 옮긴 횟수 (0: 아직, 1: 한쪽, 2: 반대쪽까지)
+    float _victimLastLog;
+    const float CurbShift = 1.2f;           // 조난자가 왼쪽(반대 차선 쪽)에 누워 있을 때 갓길 쪽으로 붙는 거리 (m)
     public List<Vector3> path = new List<Vector3>();
     public Vector3 victim;
     public Action onArrived;                // 현장 도착 (구조대원 하차)
@@ -181,6 +191,7 @@ public class RescueVehicle : MonoBehaviour
     {
         if (Waiting && _robot != null) return $"로봇 {P(_robot.transform.position)}";
         if (HeldBy != null) return $"{HeldBy.name} {P(HeldBy.transform.position)} 방향 {P(HeldBy.Fwd)} {(HeldBy.Arrived ? "정차" : "주행")}";
+        if (_crewWait && _victimBlock != null) return $"조난자 {_victimBlock.name} {P(VictimPos(_victimBlock))}";
         if (_crewWait)
         {
             Transform best = null; float bd = float.MaxValue;
@@ -371,10 +382,14 @@ public class RescueVehicle : MonoBehaviour
             // 비켜 간 차를 완전히 지나(차 길이 + 3 m 뒤) 원래 차선으로 — 다 지나기 전에 돌아와 1초마다 다시 비키던 문제 (2026-11-29)
             bool passed = _passing == null ||
                           Vector3.Dot(Flat(_passing.transform.position) - Flat(transform.position), Flat(Fwd).normalized) < -(2f * HalfLength + 3f);
-            if (passed && _shiftClear > 1f && VehicleInPath(CarResumeMargin, 0f, alongside: true, includeParked: true) == null &&
+            // 길에 누운 조난자도 완전히 지나야 돌아옴 (CrewInPath는 조난자를 안 봄)
+            bool passedVictim = _passingVictim == null || !_passingVictim.gameObject.activeInHierarchy ||
+                          Vector3.Dot(Flat(VictimPos(_passingVictim)) - Flat(transform.position), Flat(Fwd).normalized) < -(HalfLength + 3f);
+            if (passed && passedVictim && _shiftClear > 1f && VehicleInPath(CarResumeMargin, 0f, alongside: true, includeParked: true) == null &&
                 !RobotInPath(0f, 0f) && !CrewInPath(ResumeMargin, 0f))
             {
                 _passing = null;
+                _passingVictim = null;
                 _shift = 0f;
                 _shiftClear = 0f;
             }
@@ -414,6 +429,79 @@ public class RescueVehicle : MonoBehaviour
             return;
         }
 
+        // ── 길에 누운 조난자에 막힘 (2026-12-02 2차)
+        // 1차 수정은 서 있는 동안만 시간을 셌고 속도가 0.3 m/s를 넘으면 기록을 지워서, '0.5초 서 있다 조금 가다 0.30 m에서 다시 막힘'
+        // 반복(구급차 2호, Person_05_Curled)에서 후진 한 번 뒤 아무것도 안 함 → 조난자를 지나거나 사라질 때까지 기록을 유지하고 계속 셈.
+        if (_victimBlock != null && !VictimStillAhead())
+        {
+            Debug.Log($"[SAR] {name}: 길에 누운 조난자 {_victimBlock.name}을(를) 지나감 ({_victimStuck:0}초 걸림)");
+            ClearVictimBlock();
+        }
+        if (_victimBlock != null)
+        {
+            _victimStuck += dt;
+            Vector3 vp = VictimPos(_victimBlock);
+            Vector3 f0 = Flat(Fwd).normalized, r0 = Vector3.Cross(Vector3.up, f0);
+            float side = Vector3.Dot(Flat(vp) - Flat(transform.position), r0);     // + 오른쪽, - 왼쪽
+            if (_victimStuck - _victimLastLog >= 5f)
+            {
+                _victimLastLog = _victimStuck;
+                Debug.Log($"[SAR] {name}: 조난자 {_victimBlock.name} 때문에 {_victimStuck:0}초째 막힘 ({(Returning ? "복귀" : "출동")}, 남은 거리 {RemainingDistance:0} m) " +
+                          $"| 내 위치 {P(transform.position)} 방향 {P(Fwd)} 차선이동 {_shift:0.0} 후진 {_backed:0.0} m " +
+                          $"| 조난자 {P(vp)} {(side < 0f ? "왼쪽" : "오른쪽")} {Mathf.Abs(side):0.0} m, 간격 {PersonGap(transform.position, f0, out _):0.00} m");
+            }
+            // 조난자 반대편으로 비켜 감: 1.5초 뒤 한 번, 12초 뒤에도 못 지나가면 한 번 더.
+            // 매번 그 순간 조난자 반대편으로 — 조난자가 왼쪽이면 갓길 쪽, 오른쪽이면 반대 차선
+            // (2026-12-02 주행 3: 두 번째를 '첫 시도와 반대쪽'으로 했더니 조난자가 있는 갓길 쪽으로 감)
+            if ((_victimTries == 0 && _victimStuck > 1.5f) || (_victimTries == 1 && _victimStuck > 12f))
+            {
+                float shiftTo = side < 0f ? CurbShift : -2f * lane;
+                _victimTries++;
+                if (Mathf.Approximately(_shift, shiftTo))
+                    Debug.Log($"[SAR] {name}: 조난자 {_victimBlock.name} 반대편 차선에 이미 있음 (차선이동 {_shift:0.0})");
+                else if (shiftTo > 0f && !FreeAt(transform.position + r0 * (shiftTo - _shift), f0))
+                    Debug.Log($"[SAR] {name}: 조난자 {_victimBlock.name}을(를) 갓길 쪽으로 비켜 갈 자리가 없음 (벽·잔해)");
+                else if (TryShift(shiftTo))
+                {
+                    _passingVictim = _victimBlock;
+                    Debug.Log($"[SAR] {name}: 길에 누운 조난자 {_victimBlock.name}을(를) {(shiftTo > 0f ? "갓길 쪽" : "반대 차선")}으로 비켜 지나감 " +
+                              $"(조난자가 {(side < 0f ? "왼쪽" : "오른쪽")} {Mathf.Abs(side):0.0} m)");
+                    _crewWait = false;
+                    _crewClear = ResumeDelay;
+                }
+                else Debug.Log($"[SAR] {name}: 조난자 {_victimBlock.name}을(를) 비켜 갈 차선이 막힘 ({_shiftFail})");
+            }
+            if (_victimStuck > 30f && !_victimStuckLogged)
+            {
+                _victimStuckLogged = true;
+                Debug.LogWarning($"[SAR] {name}: 조난자 {_victimBlock.name} 때문에 30초 넘게 못 지나감 ({(Returning ? "복귀" : "출동")}, 후진 {_backed:0.0} m, 차선이동 {_shift:0.0})");
+            }
+            // 목적지 30 m 안에서 막히면 5초 뒤 바로 정차 (로봇·다른 구급차에 막혔을 때처럼 구조대원이 걸어감)
+            // (2026-12-02 주행 3: 목적지 10 m 앞에서 경로가 조난자 위를 지나 30초 동안 비켜 가기만 시도)
+            if (!Returning && _victimStuck > 5f && RemainingDistance < 30f && CanParkHere())
+            {
+                Debug.Log($"[SAR] {name}: 목적지 근처에서 조난자 {_victimBlock.name}에 막혀 {RemainingDistance:0} m 앞에 정차 (구조대원이 걸어감)");
+                ClearVictimBlock();
+                Arrive();
+                return;
+            }
+            // 영원히 서 있지 않게: 출동 중이면 30초 뒤 그 자리에 세우고 구조대원이 걸어감, 복귀 중이면 60초 뒤 기지로 들어간 것으로 처리
+            if (!Returning && _victimStuck > 30f && CanParkHere())
+            {
+                Debug.LogWarning($"[SAR] {name}: 조난자 {_victimBlock.name} 때문에 30초 넘게 막혀 {RemainingDistance:0} m 앞에 정차 (구조대원이 걸어감)");
+                ClearVictimBlock();
+                Arrive();
+                return;
+            }
+            if (Returning && _victimStuck > 60f)
+            {
+                Debug.LogWarning($"[SAR] {name}: 조난자 {_victimBlock.name} 때문에 60초 넘게 막혀 기지로 바로 복귀 처리");
+                ClearVictimBlock();
+                Arrive();
+                return;
+            }
+        }
+
         bool stop = Waiting || HeldBy != null || _crewWait;
         float wantSpeed = stop ? 0f : Mathf.Min(speed * Mathf.Max(brake, 0.15f), cap);
         _speedNow = Mathf.MoveTowards(_speedNow, wantSpeed, (stop ? Decel : 6f) * dt);
@@ -434,7 +522,8 @@ public class RescueVehicle : MonoBehaviour
             }
             // 다른 구급차 때문이면 목적지 근처(30 m)에서만 세움 — 멀리서 차선에 세우면 그 차가 뒤차를 또 막아 줄이 생김
             // 구조대원이 앞을 막으면 반대 차선으로 비켜 지나가 본다
-            if (_crewWait && !Waiting && HeldBy == null && _stoppedTime > 1.5f && Mathf.Approximately(_shift, 0f) && TryShift(-2f * lane))
+            // (누운 조난자에 막힌 경우는 위의 '길에 누운 조난자' 처리가 방향을 골라 비켜 감)
+            if (_crewWait && _victimBlock == null && !Waiting && HeldBy == null && _stoppedTime > 1.5f && Mathf.Approximately(_shift, 0f) && TryShift(-2f * lane))
             {
                 Debug.Log($"[SAR] {name}: 길에 있는 구조대원을 반대 차선으로 비켜 지나감");
                 _crewWait = false;
@@ -458,7 +547,9 @@ public class RescueVehicle : MonoBehaviour
             }
             // 구조대원이 차 바로 앞에서 3초 넘게 못 지나가면 천천히 물러나 길을 내줌 (최대 5 m)
             // (2026-11-29: 들것 앞 0.25 m에 선 구급차와 그 차에 막힌 구조대원이 서로 기다리며 25초 멈춤)
-            if (_crewWait && !Waiting && HeldBy == null && _stoppedTime > 3f && _backed < 5f && CrewNearFront())
+            // 길에 누운 조난자에 막혀도 물러남 (물러나야 반대 차선으로 꺾어 돌아갈 공간이 생김)
+            if (_crewWait && !Waiting && HeldBy == null && _backed < 5f &&
+                ((_stoppedTime > 3f && CrewNearFront()) || (_victimStuck > 3f && VictimNearFront())))
                 BackUp(dt);
             return;
         }
@@ -513,6 +604,12 @@ public class RescueVehicle : MonoBehaviour
             _crewWait = true;
             _crewClear = 0f;
             _speedNow = 0f;
+            // 누운 조난자면 기록 (다른 조난자로 바뀌면 처음부터). 구조대원 때문이면 조난자 기록은 그대로 둠
+            if (person != null && !Rescuers.Contains(person) && person != _victimBlock)
+            {
+                ClearVictimBlock();
+                _victimBlock = person;
+            }
             return;
         }
         // 다른 구급차: 어떤 경우에도 겹치지 않음 (교착은 우선순위가 낮은 차가 비켜 줘서 푼다)
@@ -546,6 +643,7 @@ public class RescueVehicle : MonoBehaviour
                 }
             }
         _stuckTime = Mathf.Max(0f, _stuckTime - dt);
+        // 조난자 기록(_victimBlock)은 여기서 지우지 않음 — 조난자를 지나가거나 사라질 때만 (VictimStillAhead)
         if (_speedNow > 0.3f) _stoppedTime = _lastStopLog = 0f;
         _heading = newHeading;
         transform.position = newPos;
@@ -639,6 +737,41 @@ public class RescueVehicle : MonoBehaviour
         return false;
     }
 
+    /// <summary>안전장치에 걸리게 한 조난자가 차 앞쪽 가까이(차 길이 + 2.5 m, 옆 반폭 + 2 m) 있는지.</summary>
+    bool VictimNearFront()
+    {
+        if (_victimBlock == null || !_victimBlock.gameObject.activeInHierarchy) return false;
+        Vector3 f = Flat(Fwd).normalized, r = Vector3.Cross(Vector3.up, f);
+        Vector3 d = Flat(VictimPos(_victimBlock)) - Flat(transform.position);
+        float ahead = Vector3.Dot(d, f);
+        return ahead > 0f && ahead < HalfLength + 2.5f && Mathf.Abs(Vector3.Dot(d, r)) < HalfWidth + 2f;
+    }
+
+    /// <summary>막았던 조난자가 아직 앞이나 옆 가까이(15 m 안, 차 뒤끝 + 1 m보다 앞, 옆 4.5 m 안)에 있는지. 지나갔거나 구조돼 사라지면 false.</summary>
+    bool VictimStillAhead()
+    {
+        if (_victimBlock == null || !_victimBlock.gameObject.activeInHierarchy) return false;
+        Vector3 f = Flat(Fwd).normalized, r = Vector3.Cross(Vector3.up, f);
+        Vector3 d = Flat(VictimPos(_victimBlock)) - Flat(transform.position);
+        float ahead = Vector3.Dot(d, f);
+        return d.magnitude < 15f && ahead > -(HalfLength + 1f) && Mathf.Abs(Vector3.Dot(d, r)) < HalfWidth + 0.9f + 2.5f;
+    }
+
+    void ClearVictimBlock()
+    {
+        _victimBlock = null;
+        _victimStuck = _victimLastLog = 0f;
+        _victimStuckLogged = false;
+        _victimTries = 0;
+    }
+
+    /// <summary>쓰러진 조난자 몸 중심 (PersonGap과 같은 캐시).</summary>
+    static Vector3 VictimPos(Transform t)
+    {
+        if (!VictimCenters.TryGetValue(t, out var vc)) VictimCenters[t] = vc = RescueCrew.VictimCenter(t);
+        return vc;
+    }
+
     /// <summary>뒤가 비어 있으면(로봇·다른 구급차·사람·벽) 1.2 m/s로 후진.</summary>
     void BackUp(float dt)
     {
@@ -650,9 +783,14 @@ public class RescueVehicle : MonoBehaviour
         foreach (var t in Rescuers)
             if (t != null && t.gameObject.activeInHierarchy && Vector3.Dot(Flat(t.position) - Flat(transform.position), f) < 0f &&
                 GapAt(newPos, f, t.position, 0.45f) < 0.5f) return;
+        // 뒤에 누운 조난자에게도 더 가까워지지 않게
+        float pn = PersonGap(newPos, f, out _);
+        if (pn < 0.3f && pn < PersonGap(transform.position, f, out _)) return;
         Vector3 rear = transform.position - f * (HalfLength + 0.05f) + Vector3.up * 1f;
         if (Physics.Raycast(rear, -f, 1f, ~0, QueryTriggerInteraction.Ignore)) return;
-        if (_backed == 0f) Debug.Log($"[SAR] {name}: 앞의 구조대원에게 길을 내주려고 후진");
+        if (_backed == 0f) Debug.Log(_victimBlock != null
+            ? $"[SAR] {name}: 길에 누운 조난자 {_victimBlock.name}을(를) 돌아가려고 후진"
+            : $"[SAR] {name}: 앞의 구조대원에게 길을 내주려고 후진");
         _backed += 1.2f * dt;
         transform.position = newPos;
     }
