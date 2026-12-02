@@ -12,7 +12,7 @@
 결과: 표를 출력하고 logs/eval_<시각>.json 으로 저장한다.
 
 단독 실행:
-    python -m src.evaluate                                  # yolo11n.pt vs 기본 모델(sar_person_real4k.pt)
+    python -m src.evaluate                                  # yolo11n.pt vs 기본 모델(sar_person_neg.pt)
     python -m src.evaluate --models yolo11n.pt yolo11s.pt sar_person.pt --conf 0.25
     python -m src.evaluate --skip-real                      # 실사 시험 생략 (오프라인)
 """

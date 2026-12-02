@@ -4,7 +4,7 @@
     python main.py run --source data/videos/a.mp4 --seconds 60
     python main.py data            # Unity 합성 데이터 가져오기·검사·미리보기
     python main.py train           # 합성 데이터로 파인튜닝 → models/sar_person.pt
-    python main.py eval            # yolo11n vs 파이프라인 기본 모델(sar_person_real4k.pt) 비교
+    python main.py eval            # yolo11n vs 파이프라인 기본 모델(sar_person_neg.pt) 비교
 
 다른 모델로 실행:  SAR_MODEL=yolo11n.pt python main.py   (또는 --model yolo11n.pt)
 """

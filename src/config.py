@@ -37,7 +37,7 @@ UNITY_BRIDGE_DIR = UNITY_PROJECT_DIR / "SARBridge"
 FINETUNED_MODEL = "sar_person.pt"       # python main.py train 의 기본 출력 (models/)
 BASE_MODEL = "yolo11n.pt"               # COCO 사전학습 모델 (파인튜닝의 시작점, 비교 기준)
 # 파이프라인 기본 모델 (2026-11-29): 합성 + 실사 9,423장, backbone 고정 → 실사 AP50 0.756, 조난자 시점 92%
-DEFAULT_MODEL = "sar_person_real4k.pt"
+DEFAULT_MODEL = "sar_person_neg.pt"
 
 _RUNTIME_DIRS = (MODELS_DIR, IMAGES_DIR, LABELS_DIR, VIDEOS_DIR, CAPTURES_DIR, LOGS_DIR)
 

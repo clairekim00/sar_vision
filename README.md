@@ -43,7 +43,7 @@ python main.py run --model sar_person.pt          # 파인튜닝 모델로 실�
 2. **학습**: `python main.py train` → `data/sim/`으로 가져와 검사 → COCO 실사 사람 사진과 섞어 yolo11n 파인튜닝 (30 epoch, imgsz 960) → `models/sar_person.pt`
    - 합성만으로 학습하면 실제 사진의 사람을 못 잡게 됨 (COCO AP50 0.79 → 0.005). 그래서 실사를 섞는 것이 기본 (`--sim-only`로 끔)
    - COCO val2017은 처음 한 번 약 860 MB 다운로드 (`data/coco_dl/` → `data/coco_person/`)
-3. **비교**: `python main.py eval` → yolo11n vs 파이프라인 기본 모델 `sar_person_real4k.pt`
+3. **비교**: `python main.py eval` → yolo11n vs 파이프라인 기본 모델 `sar_person_neg.pt`
    - 합성 검증 도시: AP50, 재현율, 자세·실내·깔림·보이는 비율·거리별 재현율
    - 조난자 시점 이미지 (`SAR > Capture Victim Views`): 자세별 탐지율
    - 실사 사진 COCO 128장: 실제 사람 탐지 성능이 떨어지지 않았는지 확인
@@ -77,7 +77,7 @@ python -m src.config   # 현재 설정 확인
 
 | 변수 | 기본값 | 설명 |
 |------|--------|------|
-| `SAR_MODEL` | `sar_person_real4k.pt` | `models/` 안의 파일명 또는 경로 (없으면 `yolo11n.pt`로 실행) |
+| `SAR_MODEL` | `sar_person_neg.pt` | `models/` 안의 파일명 또는 경로 (없으면 `yolo11n.pt`로 실행) |
 | `SAR_DEVICE` | `auto` | `auto` / `cpu` / `cuda:0` |
 | `SAR_CONF` | `0.15` | 탐지 전송 임계값 (Unity에서 의심 지점·확정 판단) |
 | `SAR_IOU` | `0.5` | NMS IoU 임계값 |
