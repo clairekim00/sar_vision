@@ -5,6 +5,7 @@
     python main.py data            # Unity 합성 데이터 가져오기·검사·미리보기
     python main.py train           # 합성 데이터로 파인튜닝 → models/sar_person.pt
     python main.py eval            # yolo11n vs 파이프라인 기본 모델(sar_person_neg.pt) 비교
+    python main.py map             # 자율주행: 가장 최근 센서 녹화로 지도 다시 만들기·평가 (logs/autonomy/)
 
 다른 모델로 실행:  SAR_MODEL=yolo11n.pt python main.py   (또는 --model yolo11n.pt)
 """
@@ -52,6 +53,12 @@ def cmd_eval(args, settings: Settings) -> None:
     run(args.models, args.conf, args.skip_real, args.skip_views)
 
 
+def cmd_map(args, settings: Settings) -> None:
+    from src.autonomy.replay import run
+
+    run(args.replay, cell=args.cell, out=args.out, every=args.every)
+
+
 def main() -> None:
     settings = Settings.from_env()
     ap = argparse.ArgumentParser(description="SAR Vision: 수색·구조 인명 탐지")
@@ -82,6 +89,13 @@ def main() -> None:
     p.add_argument("--skip-real", action="store_true")
     p.add_argument("--skip-views", action="store_true")
     p.set_defaults(func=cmd_eval)
+
+    p = sub.add_parser("map", help="자율주행: 센서 녹화(*.sarlog) 재생 → 지도·평가")
+    p.add_argument("--replay", type=Path, help="녹화 파일 (기본: logs/autonomy/ 의 가장 최근 run_*.sarlog)")
+    p.add_argument("--cell", type=float, default=settings.map_cell, help="지도 칸 크기 (m)")
+    p.add_argument("--out", type=Path, help="지도 그림 (기본: 녹화 파일 이름.png)")
+    p.add_argument("--every", type=int, default=0, help="N 스캔마다 중간 지표 출력 (0 = 끝에만)")
+    p.set_defaults(func=cmd_map)
 
     args = ap.parse_args()
     if args.cmd is None:   # 인자 없이 실행 = 파이프라인

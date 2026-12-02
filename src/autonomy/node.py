@@ -1,0 +1,85 @@
+"""실시간 자율주행 노드: Unity 센서 패킷을 받아 지도를 만들고, 녹화하고, 주기적으로 그림·지표를 남긴다.
+
+탐지 파이프라인과 같은 Unity 연결(UnitySource)을 쓰되, 별도 스레드에서 돈다 (탐지 속도에 영향 없게).
+    logs/autonomy/live.png          5초마다 갱신되는 지도 (왼쪽: 정답 위치, 오른쪽: 주행 기록 위치)
+    logs/autonomy/run_*.sarlog      센서 녹화 — python main.py map --replay 로 Unity 없이 다시 실험
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time
+from datetime import datetime
+
+from ..config import AUTONOMY_DIR
+from . import viz
+from .mapping import MappingSession
+from .sensors import KIND_EVENT, KIND_SCAN, GtGrid, Recorder, Scan
+
+log = logging.getLogger("sar_vision.autonomy")
+
+
+class AutonomyNode:
+    def __init__(self, source, cell: float = 0.5, record: bool = True,
+                 png_every: float = 5.0, report_every: float = 30.0):
+        self.source = source
+        self.cell = cell
+        self.record = record
+        self.png_every, self.report_every = png_every, report_every
+        self.session = MappingSession(cell)
+        self.recorder: Recorder | None = None
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="autonomy")
+
+    def start(self) -> None:
+        self._thread.start()
+        log.info("자율주행 노드 시작: 지도 %s/live.png", AUTONOMY_DIR)
+
+    def stop(self) -> None:
+        self._stop.set()
+        self._thread.join(timeout=3)
+        self._finish()
+
+    def _new_run(self) -> None:
+        """Unity가 새로 접속(= 새 Play)하면 지도와 녹화를 새로 시작."""
+        self._finish()
+        self.session = MappingSession(self.cell)
+        if self.record:
+            self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")
+            log.info("센서 녹화: %s", self.recorder.path)
+
+    def _finish(self) -> None:
+        if self.session.scans:
+            log.info("지도 결과\n%s", self.session.summary())
+            viz.save(AUTONOMY_DIR / "live.png", self.session.render())
+        if self.recorder:
+            self.recorder.close()
+            log.info("센서 녹화 저장: %s (%d개)", self.recorder.path, self.recorder.count)
+            self.recorder = None
+
+    def _loop(self) -> None:
+        t_png = t_rep = time.monotonic()
+        while not self._stop.is_set():
+            items = self.source.poll_sensors(timeout=0.5)
+            for kind, body in items:
+                if kind == KIND_EVENT:
+                    ev = json.loads(body.decode("utf-8"))
+                    if ev.get("type") == "gt_grid":
+                        self._new_run()                 # Unity는 접속할 때마다 정답 격자를 먼저 보냄
+                        self.session.on_gt_grid(GtGrid.from_event(ev))
+                elif kind == KIND_SCAN:
+                    self.session.on_scan(Scan.parse(body))
+                if self.recorder:
+                    self.recorder.write(kind, body)
+            now = time.monotonic()
+            if self.session.scans and now - t_png >= self.png_every:
+                t_png = now
+                try:
+                    viz.save(AUTONOMY_DIR / "live.png", self.session.render())
+                except Exception:                       # 그림 실패로 노드가 죽지 않게
+                    log.exception("지도 그림 저장 실패")
+            if self.session.scans and now - t_rep >= self.report_every:
+                t_rep = now
+                log.info("자율주행 지도: %s", self.session.summary().replace("\n", " / "))

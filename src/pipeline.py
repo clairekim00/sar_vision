@@ -86,12 +86,20 @@ class Pipeline:
         self._last_capture = 0.0
         self.stats = {"frames": 0, "frames_with_person": 0, "survivors": 0}
 
+        # 자율주행: 같은 Unity 연결로 오는 라이다·주행 기록으로 지도 만들기 (별도 스레드)
+        self.autonomy = None
+        if self.is_unity and self.settings.autonomy:
+            from .autonomy.node import AutonomyNode
+            self.autonomy = AutonomyNode(self.source, cell=self.settings.map_cell, record=self.settings.record_sensors)
+
     # ── 실행 ──
     def run(self, seconds: float | None = None) -> None:
         t_start = time.perf_counter()
         t_report, n_report, ms_report = t_start, 0, 0.0
         with self.source:
             log.info("파이프라인 시작: %s (Ctrl+C로 종료)", self.source.name)
+            if self.autonomy:
+                self.autonomy.start()
             try:
                 while self.source.is_open:
                     if seconds and time.perf_counter() - t_start > seconds:
@@ -115,6 +123,9 @@ class Pipeline:
                         t_report, n_report, ms_report = now, 0, 0.0
             except KeyboardInterrupt:
                 log.info("사용자 종료")
+            finally:
+                if self.autonomy:
+                    self.autonomy.stop()
         log.info("파이프라인 종료: %s", self.stats)
 
     def process(self, frame: np.ndarray) -> list[Detection]:

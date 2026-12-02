@@ -24,6 +24,7 @@ LABELS_DIR = DATA_DIR / "labels"
 VIDEOS_DIR = DATA_DIR / "videos"
 CAPTURES_DIR = ROOT_DIR / "captures"
 LOGS_DIR = ROOT_DIR / "logs"
+AUTONOMY_DIR = LOGS_DIR / "autonomy"     # 자율주행: 센서 녹화(*.sarlog)·지도 그림
 SIM_DIR = DATA_DIR / "sim"              # Unity 합성 학습 데이터 (SARBridge/dataset 에서 가져옴)
 NEG_DIR = DATA_DIR / "sim_neg"          # 잔해를 겨냥한 사람 없는 장면 (SARBridge/dataset_negatives, 오탐 줄이기용)
 REAL_DIR = DATA_DIR / "coco128"         # 실사 확인용 COCO 128장 (평가 때 자동 다운로드, train2017 일부)
@@ -64,6 +65,11 @@ class Settings:
     # 이벤트 저장
     capture_cooldown_sec: float = 3.0   # 같은 장면을 연속으로 저장하지 않도록 하는 최소 간격
     save_captures: bool = True
+
+    # 자율주행 (src/autonomy): Unity 라이다·주행 기록으로 지도 만들기
+    autonomy: bool = True               # Unity 입력일 때 센서 패킷을 받아 지도 생성·녹화
+    map_cell: float = 0.5               # 지도 칸 크기 (m)
+    record_sensors: bool = True         # logs/autonomy/*.sarlog 로 센서 녹화 (python main.py map --replay 로 재생)
 
     # 로깅
     log_level: str = "INFO"
