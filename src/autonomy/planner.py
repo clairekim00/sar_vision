@@ -1,8 +1,9 @@
 """경계(frontier) 탐색과 격자 경로 계획 — 스캔 정합으로 만든 지도만 쓴다 (정답 지도 없음).
 
-    1) 주행 가능 지도: FREE 칸만 지날 수 있음. 장애물(OCC)과 '부딪힌 곳'(bumps)은 로봇 반경만큼 부풀림.
-       미관측(UNKNOWN) 칸은 지나가지 않는다 (모르는 곳에 길이 있다고 가정하지 않음).
-    2) 경계: 미관측 칸과 맞닿은 FREE 칸. 연결된 덩어리로 묶고 너무 작은 것은 버림.
+    1) 비용 지도: FREE 칸만 지날 수 있음. 장애물(OCC)과 '부딪힌 곳'(bumps)에서 lethal_radius(차폭 절반) 안은 못 지나감,
+       robot_radius + inflation 안은 지날 수 있지만 가까울수록 비용이 큼 (길 가운데로 다니되, 좁은 곳·DWA가 벽 쪽으로
+       비켜 선 뒤에도 길이 끊기지 않게). 미관측(UNKNOWN) 칸은 지나가지 않는다 (모르는 곳에 길이 있다고 가정하지 않음).
+    2) 경계: 한 번도 관측 안 된 칸과 맞닿은 FREE 칸. 연결된 덩어리로 묶고 너무 작은 것은 버림.
     3) 로봇에서 모든 칸까지 Dijkstra 거리 → 덩어리마다 '거리 - 크기 보너스'가 가장 작은 경계를 목표로.
     4) 목표까지 경로(8방향) → 시야가 트인 점만 남겨 매끈하게.
 실패한 목표(도착 못 함·막힘)는 블랙리스트에 넣어 한동안 다시 고르지 않는다.
@@ -42,8 +43,11 @@ class Plan:
 
 class FrontierPlanner:
     def __init__(self, robot_radius: float = 0.8, min_frontier: int = 4, size_gain: float = 0.3,
-                 min_goal_dist: float = 1.5, blacklist_radius: float = 2.0, blacklist_sec: float = 120.0):
+                 min_goal_dist: float = 1.5, blacklist_radius: float = 2.0, blacklist_sec: float = 120.0,
+                 lethal_radius: float = 0.5, inflation: float = 0.6, inflation_cost: float = 4.0):
         self.robot_radius = robot_radius
+        self.lethal_radius, self.inflation, self.inflation_cost = lethal_radius, inflation, inflation_cost
+        self.penalty: np.ndarray | None = None
         self.min_frontier = min_frontier
         self.size_gain = size_gain                 # 경계 칸 하나당 거리 m 할인 (큰 미탐색 영역 우선)
         self.min_goal_dist = min_goal_dist
@@ -60,21 +64,25 @@ class FrontierPlanner:
 
     # ── 주행 가능 지도 ──
     def traversable(self, grid: OccupancyGrid) -> np.ndarray:
+        """지날 수 있는 칸 (bool). 칸별 추가 비용은 self.penalty (0 = 장애물에서 충분히 멂)."""
         cls = grid.classify()
         obst = (cls == OCC).astype(np.uint8)
         if self.bumps:
             c = grid.to_cell(np.array(self.bumps))
             ok = grid.in_bounds(c)
             obst[c[ok, 1], c[ok, 0]] = 1
-        r = max(1, int(math.ceil(self.robot_radius / grid.cell)))
-        k = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * r + 1, 2 * r + 1))
-        inflated = cv2.dilate(obst, k) > 0
-        return (cls == FREE) & ~inflated
+        # 장애물 칸 중심까지 거리 (m)
+        d = cv2.distanceTransform((1 - obst).astype(np.uint8), cv2.DIST_L2, 5) * grid.cell
+        lethal = d < max(self.lethal_radius, grid.cell * 0.99) + 0.01
+        far = self.robot_radius + self.inflation
+        self.penalty = (self.inflation_cost * np.clip((far - d) / (far - self.lethal_radius), 0, 1)).astype(np.float32)
+        return (cls == FREE) & ~lethal
 
     # ── Dijkstra ──
     @staticmethod
-    def dijkstra(trav: np.ndarray, start: tuple[int, int]) -> tuple[np.ndarray, np.ndarray]:
+    def dijkstra(trav: np.ndarray, start: tuple[int, int], penalty: np.ndarray | None = None) -> tuple[np.ndarray, np.ndarray]:
         h, w = trav.shape
+        pen = penalty if penalty is not None else np.zeros((h, w), np.float32)
         dist = np.full((h, w), np.inf, np.float32)
         parent = np.full((h, w), -1, np.int64)
         sx, sy = start
@@ -89,7 +97,7 @@ class FrontierPlanner:
                 if 0 <= nx < w and 0 <= ny < h and trav[ny, nx]:
                     if dx and dy and not (trav[y, nx] and trav[ny, x]):     # 모서리 끼어 지나가기 금지
                         continue
-                    nd = d + c
+                    nd = d + c * (1.0 + float(pen[ny, nx]))
                     if nd < dist[ny, nx]:
                         dist[ny, nx] = nd
                         parent[ny, nx] = y * w + x
@@ -119,11 +127,11 @@ class FrontierPlanner:
         start = rc if trav[rc[1], rc[0]] else self._nearest_trav(trav, rc)
         if start is None:
             return Plan(None, reason="로봇 주변에 주행 가능 칸 없음")
-        dist, parent = self.dijkstra(trav, start)
+        dist, parent = self.dijkstra(trav, start, self.penalty)
 
         # 경계 칸: FREE이면서 4방향 이웃에 UNKNOWN
         cls = grid.classify()
-        unk = (cls == UNKNOWN).astype(np.uint8)
+        unk = ((cls == UNKNOWN) & ~grid.seen).astype(np.uint8)      # 한 번도 안 본 칸만 (물체가 지나간 칸 제외)
         near_unk = cv2.dilate(unk, np.array([[0, 1, 0], [1, 1, 1], [0, 1, 0]], np.uint8)) > 0
         frontier = (cls == FREE) & near_unk
         n, labels = cv2.connectedComponents(frontier.astype(np.uint8), connectivity=8)
@@ -158,7 +166,7 @@ class FrontierPlanner:
         cands.sort(key=lambda f: f.cost)
         goal = cands[0]
         path = self._path(parent, goal.cell, grid)
-        path = self._smooth(path, trav, grid)
+        path = self._smooth(path, trav & (self.penalty <= 0.5), grid)
         return Plan(goal, path, cands)
 
     def _path(self, parent: np.ndarray, goal: tuple[int, int], grid: OccupancyGrid) -> list[np.ndarray]:
@@ -180,6 +188,7 @@ class FrontierPlanner:
         return bool(trav[c[:, 1], c[:, 0]].all())
 
     def _smooth(self, path: list[np.ndarray], trav: np.ndarray, grid: OccupancyGrid) -> list[np.ndarray]:
+        """trav = 장애물에서 넉넉히 먼 칸. 그런 칸만 지나는 직선으로 경유점을 건너뜀 (벽 모서리를 깎지 않게)."""
         if len(path) <= 2:
             return path
         out = [path[0]]

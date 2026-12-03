@@ -2,7 +2,7 @@
 
     - 앞쪽 lookahead m 지점을 향해 곡률 = 2·sin(α)/L 로 회전. 방향 차이가 크면 제자리 회전.
     - 마지막 라이다 스캔에서 진행 방향 앞 통로(차폭 + 여유, 길이 stop_dist)에 점이 있으면 전진 멈춤
-      (실제 회피 경로는 4단계 DWA에서. 여기서는 멈추고 다시 계획하게 신호만 줌)
+      (회피는 dwa.py의 DWAFollower. 이 클래스는 비교 기준 — 멈추고 다시 계획하게 신호만 줌)
 """
 
 from __future__ import annotations
@@ -22,6 +22,7 @@ class Command:
     ang: float
     blocked: bool = False       # 앞이 막혀 멈춤
     done: bool = False          # 경로 끝 도착
+    dynamic: bool = False       # 움직이는 물체 때문에 막힘·양보 (다시 계획하지 말고 기다림)
 
 
 class PathFollower:
@@ -53,7 +54,7 @@ class PathFollower:
         front = 0.75                                          # 차체 앞 끝
         return bool(((x > 0) & (x < front + self.stop_dist) & (np.abs(y) < self.half_width + 0.05)).any())
 
-    def step(self, pose: np.ndarray, scan: Scan | None) -> Command:
+    def step(self, pose: np.ndarray, scan: Scan | None, tracks=None, extra=None) -> Command:
         if not self.path:
             return Command(0.0, 0.0, done=True)
         goal = self.path[-1]

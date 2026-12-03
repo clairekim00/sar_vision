@@ -47,6 +47,9 @@ def render(grid: OccupancyGrid, gt: GtGrid | None = None, traj_gt: list | None =
             pts = np.array([px(p) for p in traj], np.int32)
             cv2.polylines(img, [pts], False, color, 2, cv2.LINE_AA)
 
+    explorer = plan if hasattr(plan, "planner") else None     # Explorer를 받으면 계획 + 트랙 + DWA 궤적
+    if explorer is not None:
+        plan = explorer.plan
     if plan is not None:                        # 경계 탐색 계획: 후보 경계(하늘색), 경로(보라), 목표(빨강)
         for f in getattr(plan, "frontiers", [])[:30]:
             cv2.circle(img, px(f.xy), 3, (230, 200, 60), -1)
@@ -55,6 +58,20 @@ def render(grid: OccupancyGrid, gt: GtGrid | None = None, traj_gt: list | None =
             cv2.polylines(img, [np.array([px(p) for p in path], np.int32)], False, (180, 40, 200), 2, cv2.LINE_AA)
         if getattr(plan, "goal", None) is not None:
             cv2.drawMarker(img, px(plan.goal.xy), (0, 0, 230), cv2.MARKER_CROSS, 14, 3)
+
+    if explorer is not None:
+        tr = getattr(explorer, "tracker", None)
+        if tr is not None:                      # 움직이는 물체: 후보 점(분홍), 트랙 원 + 1초 뒤 예측 화살표(자홍)
+            for q in tr.last_points:
+                cv2.circle(img, px(q), 1, (180, 120, 255), -1)
+            for t in tr.confirmed():
+                cv2.circle(img, px(t.pos), max(3, int(t.radius / grid.cell * scale)), (200, 0, 200), 2)
+                if t.speed > 0.1:
+                    cv2.arrowedLine(img, px(t.pos), px(t.predict(1.0)), (200, 0, 200), 2, tipLength=0.3)
+        bt = getattr(explorer.follower, "best_traj", None)
+        if bt is not None and len(bt) > 1:     # DWA가 고른 궤적 (초록, 양보 후진이면 빨강)
+            col = (0, 0, 255) if getattr(explorer.follower, "yielding", False) else (0, 200, 0)
+            cv2.polylines(img, [np.array([px(p) for p in bt], np.int32)], False, col, 2, cv2.LINE_AA)
 
     if last is not None:
         scan, pose = last

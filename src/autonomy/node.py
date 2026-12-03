@@ -23,9 +23,10 @@ log = logging.getLogger("sar_vision.autonomy")
 
 
 class AutonomyNode:
-    def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False,
+    def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa",
                  png_every: float = 5.0, report_every: float = 30.0):
         self.drive = drive
+        self.local = local
         self.explorer: Explorer | None = None
         self.source = source
         self.cell = cell
@@ -52,8 +53,8 @@ class AutonomyNode:
         self._finish()
         self.session = MappingSession(self.cell)
         if self.drive:
-            self.explorer = Explorer(self.source.send_json)
-            log.info("경계 탐색 운전 시작: 스캔 정합 지도로 목표를 정해 로봇을 직접 운전")
+            self.explorer = Explorer(self.source.send_json, local=self.local)
+            log.info("경계 탐색 운전 시작: 스캔 정합 지도로 목표를 정해 로봇을 직접 운전 (지역 회피 %s)", self.local)
         if self.record:
             self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")
             log.info("센서 녹화: %s", self.recorder.path)
@@ -61,6 +62,8 @@ class AutonomyNode:
     def _finish(self) -> None:
         if self.session.scans:
             log.info("지도 결과\n%s", self.session.summary())
+            if self.explorer is not None:
+                log.info("탐색 통계 (%s): %s %s", self.local, self.explorer.stats, getattr(self.explorer.follower, "stats", {}))
             viz.save(AUTONOMY_DIR / "live.png", self.session.render())
         if self.recorder:
             self.recorder.close()
@@ -87,7 +90,7 @@ class AutonomyNode:
             # 운전은 가장 최근 스캔 한 번만 (밀린 스캔마다 명령을 보내면 지난 상황으로 운전함)
             if latest is not None and self.explorer is not None and "slam" in self.session.maps:
                 self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t)
-                self.session.overlay = self.explorer.plan
+                self.session.overlay = self.explorer
             now = time.monotonic()
             if self.session.scans and now - t_png >= self.png_every:
                 t_png = now
@@ -98,3 +101,7 @@ class AutonomyNode:
             if self.session.scans and now - t_rep >= self.report_every:
                 t_rep = now
                 log.info("자율주행 지도: %s", self.session.summary().replace("\n", " / "))
+                if self.explorer is not None:
+                    tr = self.explorer.tracker
+                    log.info("탐색 통계 (%s): %s %s, 움직이는 물체 %d개", self.local, self.explorer.stats,
+                             getattr(self.explorer.follower, "stats", {}), len(tr.moving()) if tr else 0)

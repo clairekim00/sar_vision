@@ -2,8 +2,10 @@
 
 격자 세계(방·문·기둥)에서 로봇을 cmd_vel로 움직이고, Unity LidarSensor와 같은 형식의 라이다·주행 기록(노이즈 포함)을 만든다.
 같은 MappingSession(스캔 정합) + Explorer(경계 탐색)를 그대로 돌려 탐색 면적·위치 오차를 잰다.
+움직이는 물체(Agent: 문을 오가는 사람, 길을 오가는 차량)는 라이다에 보이고, 로봇을 피하지 않는다 (가장 나쁜 경우).
 
-    python -m src.autonomy.sim2d --seconds 300           # 결과: logs/autonomy/sim2d.png
+    python -m src.autonomy.sim2d --seconds 900                    # 결과: logs/autonomy/sim2d.png
+    python -m src.autonomy.sim2d --compare --seeds 0 1 2          # pp(2단계) vs dwa(3단계), 움직이는 물체 있음
 """
 
 from __future__ import annotations
@@ -53,10 +55,62 @@ def make_world(size_m: float = 60.0, cell: float = 0.25, seed: int = 0) -> GtGri
     return GtGrid(np.array([0.0, 0.0]), cell, occ, 0.8)
 
 
+class Agent:
+    """두 지점 사이를 오가는 원 (사람 반경 0.35 m, 차량 1.1 m). 끝에서 pause초 쉰다."""
+
+    def __init__(self, a, b, speed: float, radius: float, pause: float = 2.0, phase: float = 0.0):
+        self.a, self.b = np.array(a, float), np.array(b, float)
+        self.speed, self.radius, self.pause = speed, radius, pause
+        L = float(np.hypot(*(self.b - self.a)))
+        self.period = 2 * (L / speed + pause)
+        self.L = L
+        self.t = phase * self.period
+        self.pos = self.a.copy()
+        self.vel = np.zeros(2)
+        self._place()
+
+    def _place(self) -> None:
+        tm = self.t % self.period
+        go = self.L / self.speed
+        u = (self.b - self.a) / max(self.L, 1e-6)
+        if tm < go:
+            self.pos, self.vel = self.a + u * self.speed * tm, u * self.speed
+        elif tm < go + self.pause:
+            self.pos, self.vel = self.b.copy(), np.zeros(2)
+        elif tm < 2 * go + self.pause:
+            self.pos, self.vel = self.b - u * self.speed * (tm - go - self.pause), -u * self.speed
+        else:
+            self.pos, self.vel = self.a.copy(), np.zeros(2)
+
+    def step(self, dt: float) -> None:
+        self.t += dt
+        self._place()
+
+
+def make_agents() -> list[Agent]:
+    """make_world의 문·통로를 지나다니는 사람 5명 + 오른쪽 아래 방을 오가는 차량 1대."""
+    return [
+        Agent((13.5, 22), (13.5, 38), 1.4, 0.35, phase=0.0),     # 가운데 벽 왼쪽 문
+        Agent((41.5, 22), (41.5, 38), 1.6, 0.35, phase=0.3),     # 가운데 벽 오른쪽 문
+        Agent((22, 11.5), (38, 11.5), 1.2, 0.35, phase=0.6),     # 아래 세로 벽 문
+        Agent((18, 49.5), (32, 49.5), 1.5, 0.35, phase=0.2),     # 위 세로 벽 문
+        Agent((5, 42), (20, 56), 1.3, 0.35, phase=0.8),
+        Agent((46, 4), (46, 26), 4.0, 1.1, pause=4.0, phase=0.5),  # 차량
+    ]
+
+
 class Sim2D:
+    HALF_LEN, HALF_WID = 0.72, 0.5          # Unity RobotController.BodyHalf와 같은 차체 상자
+
     def __init__(self, world: GtGrid, start=(8.0, 8.0, 0.0), beams=360, rmax=30.0, seed=1,
-                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02):
+                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None):
         self.world = world
+        self.agents: list[Agent] = list(agents or [])
+        self.contacts = 0               # 움직이는 물체와 닿은 횟수 (닿기 시작한 순간만 셈)
+        self.contacts_moving = 0        # 그중 로봇이 그쪽으로 움직이고 있던 것 (로봇 잘못)
+        self.min_agent_gap = 99.0       # 차체 상자 ↔ 물체 원 최소 거리
+        self._touch: set[int] = set()
+        self.collisions_agent = 0       # 막힌 이동 중 물체 때문
         self.pose = np.array(start, float)
         self.odom = self.pose.copy()
         self.beams, self.rmax = beams, rmax
@@ -74,22 +128,59 @@ class Sim2D:
         out[ok] = self.world.occ[c[..., 1][ok], c[..., 0][ok]] > 0
         return out
 
-    def body_free(self, p: np.ndarray) -> bool:
-        a = np.linspace(0, 2 * np.pi, 16, endpoint=False)
-        ring = p[:2] + 0.6 * np.stack([np.cos(a), np.sin(a)], -1)
-        return not self.occupied(np.vstack([ring, p[None, :2]])).any()
+    def _box_points(self, p: np.ndarray) -> np.ndarray:
+        hl, hw = self.HALF_LEN, self.HALF_WID
+        xs = np.linspace(-hl, hl, 7); ys = np.linspace(-hw, hw, 5)
+        loc = np.concatenate([np.stack([xs, np.full_like(xs, hw)], -1), np.stack([xs, np.full_like(xs, -hw)], -1),
+                              np.stack([np.full_like(ys, hl), ys], -1), np.stack([np.full_like(ys, -hl), ys], -1), [[0, 0]]])
+        c, s = math.cos(p[2]), math.sin(p[2])
+        return p[:2] + loc @ np.array([[c, s], [-s, c]])
+
+    def agent_gap(self, p: np.ndarray, ag: Agent) -> float:
+        d = ag.pos - p[:2]
+        c, s = math.cos(p[2]), math.sin(p[2])
+        lx, ly = d[0] * c + d[1] * s, -d[0] * s + d[1] * c
+        return float(np.hypot(max(abs(lx) - self.HALF_LEN, 0), max(abs(ly) - self.HALF_WID, 0))) - ag.radius
+
+    def body_free(self, p: np.ndarray) -> str | None:
+        """움직일 수 없으면 이유 ("static"/"agent"). 물체와 이미 겹쳐 있으면(물체가 로봇 쪽으로 걸어 들어옴) 멀어지는 이동은 허용."""
+        if self.occupied(self._box_points(p)).any():
+            return "static"
+        for ag in self.agents:
+            g = self.agent_gap(p, ag)
+            if g <= 0 and g < self.agent_gap(self.pose, ag) - 1e-6:
+                return "agent"
+        return None
 
     def move(self, lin: float, ang: float, dt: float) -> None:
         lin = float(np.clip(lin, -0.5, 1.2)); ang = float(np.clip(ang, -1.2, 1.2))
+        for ag in self.agents:
+            ag.step(dt)
+        # 물체와 닿음 (물체는 로봇을 피하지 않고 통과할 수 있음 — 닿은 순간을 셈)
+        fwd = np.array([math.cos(self.pose[2]), math.sin(self.pose[2])])
+        for i, ag in enumerate(self.agents):
+            g = self.agent_gap(self.pose, ag)
+            self.min_agent_gap = min(self.min_agent_gap, g)
+            if g <= 0.0:
+                if i not in self._touch:
+                    self._touch.add(i)
+                    self.contacts += 1
+                    if lin * float(np.dot(fwd, ag.pos - self.pose[:2])) > 0.05:
+                        self.contacts_moving += 1
+            else:
+                self._touch.discard(i)
         new = self.pose.copy()
         new[2] = (new[2] + ang * dt + np.pi) % (2 * np.pi) - np.pi
         new[:2] += lin * dt * np.array([math.cos(new[2]), math.sin(new[2])])
-        if self.body_free(new):
+        why = self.body_free(new)
+        if why is None:
             moved = float(np.hypot(*(new[:2] - self.pose[:2])))
             dth = (new[2] - self.pose[2] + np.pi) % (2 * np.pi) - np.pi
             self.pose = new
         else:
             self.collisions += 1
+            if why == "agent":
+                self.collisions_agent += 1
             moved, dth = 0.0, 0.0
         # 주행 기록: 실제 이동 + 노이즈 (LidarSensor.cs와 같은 모델)
         sq = math.sqrt(moved)
@@ -104,23 +195,35 @@ class Sim2D:
         inc = 2 * np.pi / self.beams
         rel = -np.pi + inc * np.arange(self.beams)
         a = self.pose[2] + rel
-        steps = np.arange(0.05, self.rmax, self.world.cell * 0.5)
+        step = 0.05                                   # 0.125 m 간격이면 거리를 최대 한 칸 길게 재서 차체가 걸림 (Unity는 정확한 레이캐스트)
+        steps = np.arange(0.05, self.rmax, step)
         pts = self.pose[:2][None, None] + steps[None, :, None] * np.stack([np.cos(a), np.sin(a)], -1)[:, None, :]
         hit = self.occupied(pts)
         first = np.where(hit.any(1), hit.argmax(1), -1)
-        r = np.where(first >= 0, steps[np.clip(first, 0, None)], 0.0)
+        r = np.where(first >= 0, steps[np.clip(first, 0, None)] - step / 2, 0.0)
+        if self.agents:                              # 움직이는 물체(원)와 빔의 교차
+            d = np.stack([np.cos(a), np.sin(a)], -1)
+            for ag in self.agents:
+                m = ag.pos - self.pose[:2]
+                tc = d @ m
+                h2 = ag.radius ** 2 - (float(m @ m) - tc ** 2)
+                hit = (h2 > 0) & (tc > 0)
+                ta = tc - np.sqrt(np.maximum(h2, 0))
+                hit &= (ta > 0.05) & (ta < self.rmax)
+                r = np.where(hit & ((r == 0) | (ta < r)), ta, r)
         r = np.where(r > 0, np.clip(r + self.rng.normal(0, self.rgn, r.shape), 0.05, self.rmax), 0.0).astype(np.float32)
         self.seq += 1
         return Scan(self.seq, self.t, self.odom.copy(), self.pose.copy(), -np.pi, inc, self.rmax, r)
 
 
-def run(seconds: float = 300.0, seed: int = 0, out=None) -> MappingSession:
+def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", agents: bool = True,
+        quiet: bool = False) -> dict:
     world = make_world(seed=seed)
-    sim = Sim2D(world, seed=seed + 1)
+    sim = Sim2D(world, seed=seed + 1, agents=make_agents() if agents else None)
     sess = MappingSession(cell=0.5)
     sess.on_gt_grid(world)
     sent: list[dict] = []
-    ex = Explorer(lambda m: sent.append(m) or True)
+    ex = Explorer(lambda m: sent.append(m) or True, local=local)
     cmd = {"lin": 0.0, "ang": 0.0}
     dt, t0 = 0.1, time.perf_counter()
     timeline = []
@@ -129,26 +232,55 @@ def run(seconds: float = 300.0, seed: int = 0, out=None) -> MappingSession:
         sess.on_scan(s)
         c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t)
         cmd = {"lin": c.lin, "ang": c.ang}
-        sess.overlay = ex.plan
+        sess.overlay = ex
         for _ in range(2):                       # 라이다 10 Hz, 물리 20 Hz
             sim.move(cmd["lin"], cmd["ang"], dt / 2)
-        if int(sim.t * 10) % 300 == 0:
+        if int(sim.t * 10) % 300 == 0 and not quiet:
             sc = sess.scores()["gt"]
             timeline.append((sim.t, sc.known_m2))
             log.info("t=%3.0fs 주행 %.0f m, 관측 %.0f m², slam 위치 오차 %.2f m", sim.t, sess.distance, sc.known_m2,
                      sess.error_stats("slam")[0])
     wall = time.perf_counter() - t0
-    log.info("2D 시뮬 끝: %.0f초 (실제 %.0f초), %s, 충돌 %d번\n%s\n탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
-             sim.t, wall, "탐색 완료" if ex.finished else "시간 끝", sim.collisions, sess.summary(),
+    res = {"local": local, "seed": seed, "t": sim.t, "finished": ex.finished, "dist": sess.distance,
+           "cov": coverage(sess.maps["gt"], world), "slam_err": sess.error_stats("slam")[1],
+           "collisions": sim.collisions, "coll_agent": sim.collisions_agent, "contacts": sim.contacts, "contacts_moving": sim.contacts_moving,
+           "min_gap": sim.min_agent_gap, **ex.stats, **getattr(ex.follower, "stats", {})}
+    log.info("2D 시뮬 끝 [%s seed %d]: %.0f초 (실제 %.0f초), %s, 막힌 이동 %d번, 물체 접촉 %d번 (로봇이 다가감 %d), 물체 최소 간격 %.2f m\n%s\n"
+             "탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
+             local, seed, sim.t, wall, "탐색 완료" if ex.finished else "시간 끝", sim.collisions, sim.contacts,
+             sim.contacts_moving, sim.min_agent_gap, sess.summary(),
              100 * coverage(sess.maps["gt"], world), 100 * coverage(sess.maps["slam"], world))
+    log.info("탐색 통계: %s", res)
     viz.save(out or AUTONOMY_DIR / "sim2d.png", sess.render())
-    return sess
+    return res
+
+
+def compare(seeds: list[int], seconds: float, agents: bool = True) -> list[dict]:
+    rows = []
+    for seed in seeds:
+        for local in ("pp", "dwa"):
+            rows.append(run(seconds, seed, AUTONOMY_DIR / f"sim2d_{local}_s{seed}.png", local, agents, quiet=True))
+    cols = [("local", "{}"), ("seed", "{}"), ("t", "{:.0f}"), ("finished", "{}"), ("cov", "{:.1%}"), ("dist", "{:.0f}"),
+            ("collisions", "{}"), ("coll_agent", "{}"), ("contacts", "{}"), ("contacts_moving", "{}"), ("min_gap", "{:.2f}"),
+            ("blacklisted", "{}"), ("bumps", "{}"), ("blocked_replans", "{}"), ("dyn_waits", "{}"), ("slam_err", "{:.2f}")]
+    lines = [" | ".join(c for c, _ in cols)]
+    for r in rows:
+        lines.append(" | ".join(f.format(r.get(c, "-")) for c, f in cols))
+    log.info("비교 (움직이는 물체 %s)\n%s", "있음" if agents else "없음", "\n".join(lines))
+    return rows
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--seconds", type=float, default=300)
     ap.add_argument("--seed", type=int, default=0)
+    ap.add_argument("--local", default="dwa", choices=["dwa", "pp"])
+    ap.add_argument("--no-agents", action="store_true", help="움직이는 물체 없이")
+    ap.add_argument("--compare", action="store_true", help="pp vs dwa 비교")
+    ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     a = ap.parse_args()
     setup_logging("INFO")
-    run(a.seconds, a.seed)
+    if a.compare:
+        compare(a.seeds, a.seconds, not a.no_agents)
+    else:
+        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents)

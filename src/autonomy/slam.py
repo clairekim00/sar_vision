@@ -49,7 +49,7 @@ class ScanMatcher:
     def __init__(self, origin, size_m, res: float = 0.1, window: float = 32.0, sigma: float = 0.15,
                  max_range: float = 25.0, beam_step: int = 2, min_points: int = 300,
                  search_xy: float = 0.4, search_th: float = np.radians(4.0), odom_weight: float = 0.02,
-                 min_score: float = 0.25):
+                 min_score: float = 0.25, min_gain: float = 0.01):
         self.origin = np.asarray(origin, float)
         self.res = res
         self.w = int(np.ceil(size_m[0] / res))
@@ -58,6 +58,7 @@ class ScanMatcher:
         self.window, self.sigma, self.max_range, self.beam_step = window, sigma, max_range, beam_step
         self.min_points, self.search_xy, self.search_th = min_points, search_xy, search_th
         self.odom_weight, self.min_score = odom_weight, min_score
+        self.min_gain = min_gain            # 예측 위치보다 점수가 이만큼 이상 좋아야 보정 (특징 적은 곳에서 조금씩 흘러가지 않게)
         self.pose: np.ndarray | None = None
         self._odom_prev: np.ndarray | None = None
         self._field: np.ndarray | None = None
@@ -139,7 +140,7 @@ class ScanMatcher:
             pred_score = float(self._score((pts @ np.array([[c, si], [-si, c]]) + pred[:2])[None])[0])
             sc, p1 = self._search(pts, pred, self.search_xy, 0.1, self.search_th, np.radians(1.0))
             sc, p2 = self._search(pts, p1, 0.1, 0.025, np.radians(1.0), np.radians(0.25))
-            if sc >= self.min_score and sc >= pred_score:
+            if sc >= self.min_score and sc >= pred_score + self.min_gain:
                 self.last = MatchInfo(True, sc, pred_score, relative(pred, p2))
                 self.pose = p2
                 self.stats["matched"] += 1

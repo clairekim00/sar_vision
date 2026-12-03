@@ -2,6 +2,9 @@
 
 라이다 빔마다: 로봇에서 끝점 직전까지 칸은 '비어 있음' 쪽으로, 끝점 칸은 '장애물' 쪽으로 갱신한다.
 반사가 없는 빔(0)은 range_max까지 비어 있다고 본다 (단, 끝점은 장애물로 표시하지 않음).
+이미 확실히 빈 칸(log-odds <= settled_free)에 찍힌 끝점은 l_occ_settled만큼만 올린다: 지나가는 사람·차는 자국을 남기지 않고
+(0.5 m 칸을 지나는 몇 스캔으로는 빈 칸 그대로), 멈춰 선 물체는 약 1.5초 뒤 장애물이 된다.
+seen: 한 번이라도 관측된 칸 — 경계(frontier)는 '한 번도 안 본 칸' 옆만 (물체가 지나간 칸이 잠깐 미관측 값으로 내려가도 경계가 아님).
 """
 
 from __future__ import annotations
@@ -16,13 +19,15 @@ UNKNOWN, FREE, OCC = -1, 0, 1
 class OccupancyGrid:
     def __init__(self, origin: tuple[float, float], size_m: tuple[float, float], cell: float = 0.5,
                  l_occ: float = 0.85, l_free: float = -0.4, l_min: float = -4.0, l_max: float = 4.0,
-                 free_range: float | None = 20.0):
+                 free_range: float | None = 20.0, settled_free: float = -1.0, l_occ_settled: float = 0.3):
         self.origin = np.asarray(origin, dtype=float)
         self.cell = float(cell)
         self.w = int(np.ceil(size_m[0] / cell))
         self.h = int(np.ceil(size_m[1] / cell))
         self.logodds = np.zeros((self.h, self.w), dtype=np.float32)
         self.hits = np.zeros((self.h, self.w), dtype=np.uint16)     # 장애물로 관측된 횟수 (진단용)
+        self.seen = np.zeros((self.h, self.w), dtype=bool)
+        self.settled_free, self.l_occ_settled = settled_free, l_occ_settled
         self.l_occ, self.l_free, self.l_min, self.l_max = l_occ, l_free, l_min, l_max
         self.free_range = free_range        # 반사 없는 빔을 이 거리까지만 비어 있다고 봄 (None = range_max)
         self.scans = 0
@@ -58,13 +63,17 @@ class OccupancyGrid:
             # 한 스캔에서 같은 칸은 한 번만 비어 있음으로 갱신
             flat = np.unique(cells[:, 1] * self.w + cells[:, 0])
             self.logodds.flat[flat] += self.l_free
+            self.seen.flat[flat] = True
 
         # 장애물 칸: 반사가 있는 빔의 끝점
         if hit.any():
             ends = self.to_cell(np.stack([x + dx[hit] * r[hit], y + dy[hit] * r[hit]], axis=-1))
             ends = ends[self.in_bounds(ends)]
             flat = np.unique(ends[:, 1] * self.w + ends[:, 0])
-            self.logodds.flat[flat] += self.l_occ     # 끝점 칸은 위의 빈 칸 갱신에서 빠져 있음 (rng - cell 앞까지)
+            # 끝점 칸은 위의 빈 칸 갱신에서 빠져 있음 (rng - cell 앞까지). 갱신 전 값으로 '확실히 빈 칸'인지 판단
+            settled = self.logodds.flat[flat] <= self.settled_free
+            self.logodds.flat[flat] += np.where(settled, self.l_occ_settled, self.l_occ).astype(np.float32)
+            self.seen.flat[flat] = True
             self.hits.flat[flat] += 1
 
         np.clip(self.logodds, self.l_min, self.l_max, out=self.logodds)

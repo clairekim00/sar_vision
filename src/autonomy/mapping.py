@@ -41,8 +41,8 @@ class MappingSession:
         self.distance = 0.0
         self.last: Scan | None = None
         self.scans = 0
-        self.overlay = None
-        self.timeline: list[tuple[float, float, float]] = []   # (Unity 시각 s, 주행 m, 탐색률) 10초마다         # 경계 탐색 계획 (explore.Plan) — 스캔 정합 지도에 그림
+        self.overlay = None                                     # 경계 탐색 운전자 (explore.Explorer) — 스캔 정합 지도에 계획·트랙을 그림
+        self.timeline: list[tuple[float, float, float]] = []   # (Unity 시각 s, 주행 m, 탐색률) 10초마다
 
     # ── 입력 ──
     def on_gt_grid(self, g: GtGrid) -> None:
