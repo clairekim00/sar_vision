@@ -72,10 +72,62 @@ public class RobotController : MonoBehaviour
     float _focusUntil;
     Vector3 _focusPoint;
 
+    // ───────── 외부 제어 (자율주행 3단계, 2026-12-02) ─────────
+    // Python(src/autonomy)이 cmd_vel을 보내면 자체 탐색(정답 지도 NavGrid·탐색 지점)을 멈추고 그 속도로만 움직인다.
+    // 명령이 cmdTimeout초 넘게 끊기면 정지. {"type":"drive","on":false}를 받으면 자체 탐색으로 돌아감.
+    // 비상 정지(범퍼): 통신 지연과 상관없이 차체 앞 estopDistance 안에 장애물·조난자가 있으면 전진만 막는다.
+    [Header("외부 제어 (Python 자율주행)")]
+    public bool externalControl;
+    public float cmdTimeout = 0.5f;
+    public float maxExternalSpeed = 1.2f;
+    public float estopDistance = 0.5f;
+    public bool EStop { get; private set; }
+    public float CmdLin => _cmdLin;
+    public float CmdAng => _cmdAng;
+    float _cmdLin, _cmdAng, _cmdTime = -99f;
+    FrameStreamer _streamer;
+
+    void OnStreamerMessage(SarMsg m)
+    {
+        if (m.type == "cmd_vel")
+        {
+            if (!externalControl) Debug.Log("[SAR] 외부 제어 시작: Python 자율주행이 로봇을 운전 (자체 탐색 멈춤)");
+            externalControl = true;
+            _cmdLin = m.lin;
+            _cmdAng = m.ang;
+            _cmdTime = Time.time;
+        }
+        else if (m.type == "drive" && !m.on && externalControl)
+        {
+            externalControl = false;
+            _path.Clear();
+            _goal = -1;
+            Debug.Log("[SAR] 외부 제어 끝: 자체 탐색으로 돌아감");
+        }
+    }
+
+    /// <summary>범퍼: 지금 방향으로 estopDistance 앞에 차체가 닿는 물체(벽·큰 잔해·구급차·조난자)가 있는지.</summary>
+    bool FrontBlocked()
+    {
+        Vector3 fwd = Quaternion.Euler(0, _yaw, 0) * Vector3.forward;
+        Vector3 ahead = transform.position + fwd * estopDistance;
+        if (BodyBlocked(ahead, _yaw, out _)) return true;
+        if (AmbulanceBlocked(ahead) && !AmbulanceBlocked(transform.position)) return true;
+        if (obstaclePeople != null)
+            foreach (Transform p in obstaclePeople)
+            {
+                Vector3 d = Flat(p.position) - Flat(transform.position);
+                float along = Vector3.Dot(d, fwd);
+                if (along > 0f && along < 0.75f + estopDistance + 0.4f && Mathf.Abs(Vector3.Dot(d, Vector3.Cross(Vector3.up, fwd))) < 0.9f)
+                    return true;
+            }
+        return false;
+    }
+
     /// <summary>가까운 애매한 탐지: 이미 보고 있지 않으면 잠깐 멈춰서 바라본다.</summary>
     public bool Hold(Vector3 worldPos, float duration = 2.5f)
     {
-        if (Focusing || !autopilot) return false;
+        if (Focusing || !autopilot || externalControl) return false;
         Focus(worldPos, duration);
         return true;
     }
@@ -112,6 +164,13 @@ public class RobotController : MonoBehaviour
         if (waypoints != null && waypoints.Length > 0) _wp = NearestWaypoint();
         if (explore) BuildExploration();
         _stuckPos = transform.position;
+        _streamer = FindAnyObjectByType<FrameStreamer>();
+        if (_streamer != null) _streamer.MessageReceived += OnStreamerMessage;
+    }
+
+    void OnDestroy()
+    {
+        if (_streamer != null) _streamer.MessageReceived -= OnStreamerMessage;
     }
 
     // ───────────────────────── 탐색 계획 ─────────────────────────
@@ -278,7 +337,7 @@ public class RobotController : MonoBehaviour
     /// </summary>
     public bool Investigate(Vector3 target, bool lowConf = false)
     {
-        if (!autopilot || Grid == null || _investigating || Focusing || Time.time < _nextInvestigate) return false;
+        if (!autopilot || externalControl || Grid == null || _investigating || Focusing || Time.time < _nextInvestigate) return false;
         if ((Flat(target) - Flat(transform.position)).magnitude < 4.5f) return false; // 이미 충분히 가까움
         // 신뢰도 낮은 탐지로 이미 확인하러 갔던 곳(4 m, 150초)은 다시 가지 않음
         // (2026-11-29: 같은 잔해·불빛을 보러 55번 넘게 왔다 갔다 해서 한 바퀴를 30분 넘게 못 끝냄)
@@ -371,8 +430,20 @@ public class RobotController : MonoBehaviour
         Yielding = false;
         float spd = speed;
         Vector3? steerTo = null;
+        bool ext = externalControl;
+        EStop = false;
 
-        if (Focusing || Dwelling)
+        if (ext)
+        {
+            // Python 자율주행: 받은 속도 그대로 (끊기면 정지). 회전은 지도 기준 반시계 + → Unity yaw(시계 +)는 반대
+            bool fresh = Time.time - _cmdTime < cmdTimeout;
+            float v = fresh ? Mathf.Clamp(_cmdLin, -0.5f, maxExternalSpeed) : 0f;
+            float w = fresh ? Mathf.Clamp(_cmdAng, -turnSpeed * Mathf.Deg2Rad, turnSpeed * Mathf.Deg2Rad) : 0f;
+            if (v > 0f && FrontBlocked()) { v = 0f; EStop = true; }
+            _yaw -= w * Mathf.Rad2Deg * dt;
+            targetSpeed = v;
+        }
+        else if (Focusing || Dwelling)
         {
             targetSpeed = 0f;
         }
@@ -397,7 +468,8 @@ public class RobotController : MonoBehaviour
             targetSpeed = spd;
         }
 
-        // 구급차 양보
+        // 구급차 양보 (외부 제어 중에는 Python이 판단 — 구급차는 자체 안전장치로 로봇 앞에서 멈춤)
+        if (!ext)
         foreach (var v in RescueVehicle.All)
         {
             if (v == null || v.Arrived) continue;              // 정차한 구급차는 아래 차체 겹침 검사로만 피함
@@ -432,10 +504,10 @@ public class RobotController : MonoBehaviour
             }
         }
 
-        _speedNow = Mathf.MoveTowards(_speedNow, targetSpeed, (Yielding ? 8f : 3f) * dt);
+        _speedNow = Mathf.MoveTowards(_speedNow, targetSpeed, (Yielding || EStop ? 8f : 3f) * dt);
 
         // 끼임 감지: 이동 명령 중인데 5초 동안 1 m도 못 가면 다른 지점으로
-        if (autopilot && explore && !Focusing && !Yielding)
+        if (autopilot && explore && !ext && !Focusing && !Yielding)
         {
             _stuckTimer += dt;
             if (_stuckTimer > 5f)
@@ -573,7 +645,8 @@ public class RobotController : MonoBehaviour
 
         var box = new Rect(10, 30, 430, 110);
         GUI.Box(box, GUIContent.none);
-        string mode = Focusing ? "TARGET LOCK" : Yielding ? "YIELD (구급차 대기)" : _investigating ? "INVESTIGATE (가까이 확인)"
+        string mode = externalControl ? (EStop ? "PYTHON AUTONOMY — E-STOP (범퍼)" : $"PYTHON AUTONOMY  v {_cmdLin:0.0} m/s  w {_cmdAng:0.0} rad/s")
+                    : Focusing ? "TARGET LOCK" : Yielding ? "YIELD (구급차 대기)" : _investigating ? "INVESTIGATE (가까이 확인)"
                     : Dwelling ? "INDOOR SCAN (건물 내부 수색)" : "SEARCH MODE";
         Hud.Label(new Rect(18, 34, 420, 22), $"{mode}  [{(autopilot ? "자동 탐색" : "수동")}]  헤드 360° {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
         Hud.Label(new Rect(18, 54, 420, 22), $"Location : {LatLonText(transform.position)}   방향 {heading:000}°");

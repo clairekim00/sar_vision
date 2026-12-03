@@ -38,6 +38,9 @@ public class SarMsg
     public SarDet[] dets;
     public int survivor_id;
     public string snapshot;
+    // 자율주행 (Python src/autonomy): {"type":"cmd_vel","lin":m/s,"ang":rad/s(반시계 +)} / {"type":"drive","on":false} = 제어 반납
+    public float lin, ang;
+    public bool on;
 }
 
 public struct CamPose
