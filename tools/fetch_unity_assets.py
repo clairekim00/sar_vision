@@ -1,6 +1,6 @@
 """Poly Haven(CC0)에서 실사 PBR 텍스처·HDRI 하늘을 받아 Unity 프로젝트에 넣는다.
 
-    python tools/fetch_unity_assets.py "/mnt/c/sar_vision unity/SARVisionSim"
+    python tools/fetch_unity_assets.py "/mnt/c/sar_vision/unity"
 
 저장 위치: <Unity 프로젝트>/Assets/SARAssets/
     Textures/<이름>/albedo.jpg, normal.jpg (OpenGL), ms.png (R=금속도 0, A=매끄러움 = 1 - 거칠기)

@@ -14,7 +14,7 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템. 화면은 
 ## 저장소 (GitHub, 비공개)
 
 - Python: https://github.com/clairekim00/sar_vision (`~/sar_vision`)
-- Unity: https://github.com/clairekim00/SARVisionSim (`C:\sar_vision unity\SARVisionSim`)
+- Unity: 이 저장소의 `unity/` (Windows 체크아웃 `C:\sar_vision\unity`). 2026-12-03까지는 별도 저장소 SARVisionSim (`C:\sar_vision unity\SARVisionSim`)
 
 ## 폴더 구조
 
@@ -62,7 +62,7 @@ YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템. 화면은 
 수색 현장을 Unity로 만들어 드론 시점 영상으로 탐지를 테스트하고, 자동 라벨링으로 합성 학습 데이터를 만든다. (2026-11-24 결정: MuJoCo 대신 Unity. 비전이 핵심이라 실제 같은 렌더링이 중요하기 때문)
 
 - [x] **U1. Unity 프로젝트 생성**: Unity 6 (6000.6.5f1) + URP, Input System 사용 (2026-11-24)
-  - 위치: `C:\sar_vision unity\SARVisionSim` (WSL에서는 `/mnt/c/sar_vision unity/SARVisionSim`)
+  - 위치: `C:\sar_vision\unity` (WSL에서는 `/mnt/c/sar_vision/unity`). 예전 위치 `C:\sar_vision unity\SARVisionSim`
   - 스크립트: `FrameStreamer.cs`(화면 전송), `RobotController.cs`(로봇 주행·헤드 스캔), `RobotEyes.cs`(눈 애니메이션),
     `FollowCamera.cs`(추적 시점), `FireFlicker.cs`, `Editor/SarCityBuilder.cs`(메뉴 SAR > Build Disaster City),
     `Editor/SarHumanBuilder.cs`(조난자), `Editor/SarRobotBuilder.cs`(로봇), `Editor/SarVictimViews.cs`(검증 이미지),
