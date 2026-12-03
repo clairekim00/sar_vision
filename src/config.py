@@ -24,6 +24,21 @@ LABELS_DIR = DATA_DIR / "labels"
 VIDEOS_DIR = DATA_DIR / "videos"
 CAPTURES_DIR = ROOT_DIR / "captures"
 LOGS_DIR = ROOT_DIR / "logs"
+AUTONOMY_DIR = LOGS_DIR / "autonomy"     # 자율주행: 센서 녹화(*.sarlog)·지도 그림
+SIM_DIR = DATA_DIR / "sim"              # Unity 합성 학습 데이터 (SARBridge/dataset 에서 가져옴)
+NEG_DIR = DATA_DIR / "sim_neg"          # 잔해를 겨냥한 사람 없는 장면 (SARBridge/dataset_negatives, 오탐 줄이기용)
+REAL_DIR = DATA_DIR / "coco128"         # 실사 확인용 COCO 128장 (평가 때 자동 다운로드, train2017 일부)
+COCO_PERSON_DIR = DATA_DIR / "coco_person"  # 학습에 섞는 실사 사람 사진 (COCO val2017 → 사람 라벨만)
+RUNS_DIR = ROOT_DIR / "runs"            # ultralytics 학습 결과
+
+# Unity 프로젝트 (Windows 드라이브). 다른 위치면 SAR_UNITY_DIR 환경 변수로 지정
+UNITY_PROJECT_DIR = Path(os.environ.get("SAR_UNITY_DIR", "/mnt/c/sar_vision/unity"))
+UNITY_BRIDGE_DIR = UNITY_PROJECT_DIR / "SARBridge"
+
+FINETUNED_MODEL = "sar_person.pt"       # python main.py train 의 기본 출력 (models/)
+BASE_MODEL = "yolo11n.pt"               # COCO 사전학습 모델 (파인튜닝의 시작점, 비교 기준)
+# 파이프라인 기본 모델 (2026-11-29): 합성 + 실사 9,423장, backbone 고정 → 실사 AP50 0.756, 조난자 시점 92%
+DEFAULT_MODEL = "sar_person_neg.pt"
 
 _RUNTIME_DIRS = (MODELS_DIR, IMAGES_DIR, LABELS_DIR, VIDEOS_DIR, CAPTURES_DIR, LOGS_DIR)
 
@@ -34,7 +49,7 @@ PERSON_CLASS_ID = 0
 @dataclass
 class Settings:
     # 모델
-    model: str = "yolo11n.pt"          # models/ 안의 파일명 또는 경로. 없으면 ultralytics가 자동 다운로드
+    model: str = DEFAULT_MODEL         # models/ 안의 파일명 또는 경로. 없으면 ultralytics가 자동 다운로드
     device: str = "auto"                # "auto" | "cpu" | "cuda" | "cuda:0" ...
     imgsz: int = 960                   # 960: 멀리 있는 작은 사람 탐지가 640보다 좋음 (비교 2026-11-24)
     conf: float = 0.15                  # 탐지 전송 임계값. Unity: 0.15~ 의심 지점(가까이 가서 확인), 0.35~ 탐지(가까우면 0.25~), 4번 이상이면 확정
@@ -51,16 +66,28 @@ class Settings:
     capture_cooldown_sec: float = 3.0   # 같은 장면을 연속으로 저장하지 않도록 하는 최소 간격
     save_captures: bool = True
 
+    # 자율주행 (src/autonomy): Unity 라이다·주행 기록으로 지도 만들기
+    autonomy: bool = True               # Unity 입력일 때 센서 패킷을 받아 지도 생성·녹화
+    map_cell: float = 0.5               # 지도 칸 크기 (m)
+    record_sensors: bool = True         # logs/autonomy/*.sarlog 로 센서 녹화 (python main.py map --replay 로 재생)
+    drive: bool = False                 # True: Python 경계 탐색이 로봇을 운전 (cmd_vel). False: 지도만 만들고 로봇은 Unity 자체 탐색
+    local_planner: str = "dwa"          # 지역 회피: "dwa" (움직이는 물체 예측) / "pp" (pure pursuit + 정지, 2단계 비교 기준)
+
     # 로깅
     log_level: str = "INFO"
 
     @property
     def model_path(self) -> Path:
         """절대경로·존재하는 경로는 그대로, 그 외에는 models/ 아래 경로.
-        models/에 파일이 없으면 ultralytics가 그 위치로 자동 다운로드한다."""
+        models/에 파일이 없으면 ultralytics가 그 위치로 자동 다운로드한다.
+        기본 모델(파인튜닝 결과)은 git에 없으므로, 이 PC에 없으면 BASE_MODEL로 대신한다."""
         p = Path(self.model)
         if p.is_absolute() or p.exists():
             return p
+        if self.model == DEFAULT_MODEL and not (MODELS_DIR / p).exists():
+            logging.getLogger(__name__).warning(
+                "기본 모델 %s 가 models/에 없어 %s 로 실행합니다 (학습: python main.py train ...)", DEFAULT_MODEL, BASE_MODEL)
+            return MODELS_DIR / BASE_MODEL
         return MODELS_DIR / p
 
     @classmethod

@@ -190,6 +190,8 @@ class UnitySource(VideoSource):
     Unity → Python : [4바이트 big-endian 길이 N][N바이트 payload]
         payload[0] == 0 : 프레임  [uint32 big-endian frame_id][JPEG]
         payload[0] == 1 : 이벤트  UTF-8 JSON  (예: {"type": "survivor_confirmed", ...})
+        payload[0] == 2 : 센서    라이다·주행 기록 (src/autonomy/sensors.py) → poll_sensors()
+                          정답 격자 이벤트({"type": "gt_grid"})도 탐지 쪽이 아니라 poll_sensors()로 보냄
     Python → Unity : [4바이트 big-endian 길이 N][N바이트 UTF-8 JSON]  (send_json)
 
     Unity(Windows)는 localhost:port 로 접속한다 (WSL2가 Windows의 localhost를 WSL로 전달).
@@ -199,6 +201,7 @@ class UnitySource(VideoSource):
     MAX_FRAME_BYTES = 20 * 1024 * 1024
     TYPE_FRAME = 0
     TYPE_EVENT = 1
+    TYPE_SENSOR = 2
 
     def __init__(self, port: int = UNITY_DEFAULT_PORT, host: str = "0.0.0.0"):
         super().__init__()
@@ -214,6 +217,7 @@ class UnitySource(VideoSource):
         self._send_lock = threading.Lock()
         self._latest = _LatestFrame()
         self._events: queue.Queue[dict] = queue.Queue()
+        self._sensors: queue.Queue[tuple[int, bytes]] = queue.Queue(maxsize=600)   # (1=정답 격자 JSON | 2=센서 패킷, 본문)
         self._thread: threading.Thread | None = None
         self._frame_times: list[float] = []
 
@@ -271,9 +275,16 @@ class UnitySource(VideoSource):
                 self._latest.put((frame_id, frame))
             elif kind == self.TYPE_EVENT:
                 try:
-                    self._events.put(json.loads(data[1:].decode("utf-8")))
+                    ev = json.loads(data[1:].decode("utf-8"))
                 except (UnicodeDecodeError, json.JSONDecodeError) as e:
                     log.warning("이벤트 해석 실패: %s", e)
+                    continue
+                if ev.get("type") == "gt_grid":
+                    self._put_sensor(self.TYPE_EVENT, bytes(data[1:]))
+                else:
+                    self._events.put(ev)
+            elif kind == self.TYPE_SENSOR:
+                self._put_sensor(self.TYPE_SENSOR, bytes(data[1:]))
             else:
                 raise ConnectionError(f"알 수 없는 메시지 종류: {kind}")
 
@@ -304,6 +315,29 @@ class UnitySource(VideoSource):
             return True
         except OSError:
             return False
+
+    def _put_sensor(self, kind: int, body: bytes) -> None:
+        try:
+            self._sensors.put_nowait((kind, body))
+        except queue.Full:                  # 자율주행 노드가 밀리면 가장 오래된 것을 버림
+            try:
+                self._sensors.get_nowait()
+            except queue.Empty:
+                pass
+            self._sensors.put_nowait((kind, body))
+
+    def poll_sensors(self, timeout: float = 0.0) -> list[tuple[int, bytes]]:
+        """센서 패킷·정답 격자를 모두 꺼낸다 (없으면 timeout초까지 기다림)."""
+        out = []
+        try:
+            out.append(self._sensors.get(timeout=timeout) if timeout > 0 else self._sensors.get_nowait())
+        except queue.Empty:
+            return out
+        while True:
+            try:
+                out.append(self._sensors.get_nowait())
+            except queue.Empty:
+                return out
 
     def poll_events(self) -> list[dict]:
         """Unity에서 온 이벤트를 모두 꺼낸다."""

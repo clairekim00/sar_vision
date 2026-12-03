@@ -1,0 +1,44 @@
+# Unity 생성 폴더
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Bb]uild/
+/[Bb]uilds/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Mm]emoryCaptures/
+/[Rr]ecordings/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+*.csproj
+*.sln
+*.slnx
+*.suo
+*.user
+*.pidb
+*.booproj
+
+# WSL ↔ Unity 브리지 런타임 파일
+/SARBridge/
+
+# 기타
+*.apk
+*.aab
+crashlytics-build.properties
+
+# 메뉴 SAR > Build Disaster City 로 다시 만들 수 있는 생성물 (용량이 커서 제외)
+/Assets/SARGenerated/
+/Assets/SARGenerated.meta
+/Assets/Scenes/SARCity.unity
+/Assets/Scenes/SARCity.unity.meta
+/Assets/Materials/
+/Assets/Materials.meta
+/Assets/People/
+/Assets/People.meta
+
+# tools/fetch_unity_assets.py 로 받는 Poly Haven 실사 텍스처·HDRI (CC0)
+/Assets/SARAssets/
+/Assets/SARAssets.meta

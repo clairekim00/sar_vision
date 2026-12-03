@@ -10,6 +10,13 @@ data/images/*
 data/labels/*
 data/videos/*
 !data/*/.gitkeep
+data/sim/
+data/sim_neg/
+data/coco128/
+data/coco_person/
+data/coco_person_extra/
+data/coco_dl/
+data/mix.yaml
 captures/*
 !captures/.gitkeep
 logs/*
@@ -17,6 +24,7 @@ logs/*
 
 # 학습 결과 (ultralytics)
 runs/
+datasets/
 
 # 에디터
 .vscode/

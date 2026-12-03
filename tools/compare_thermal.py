@@ -18,7 +18,7 @@ import cv2
 from src.config import Settings
 from src.detector import Detector
 
-VIEWS = Path("/mnt/c/sar_vision unity/SARVisionSim/SARBridge/views_thermal")
+VIEWS = Path("/mnt/c/sar_vision/unity/SARBridge/views_thermal")
 POSES = ["Standing", "Waving", "Sitting", "Curled", "LyingBack", "LyingFront"]
 
 
@@ -50,7 +50,7 @@ def main() -> None:
     stats: dict = defaultdict(lambda: {"rgb": [0, 0], "thermal": [0, 0]})
     rows = []
     for f in sorted((VIEWS / "rgb").glob("*.png")):
-        m = re.search(r"_(" + "|".join(POSES) + r")(_Indoor)?_(\d+)m\.png$", f.name)
+        m = re.search(r"_(" + "|".join(POSES) + r")((?:_Indoor|_Buried)*)_(\d+)m\.png$", f.name)
         if not m:
             continue
         pose, dist = m.group(1), int(m.group(3))

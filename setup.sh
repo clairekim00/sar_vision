@@ -32,16 +32,7 @@ fi
 .venv/bin/pip install --upgrade pip
 .venv/bin/pip install -r requirements.txt
 
-echo "== 4. Qt(PySide6) 실행에 필요한 시스템 라이브러리 확인"
-missing=()
-for pkg in libxcb-cursor0 libgl1 libegl1; do
-    dpkg -s "$pkg" >/dev/null 2>&1 || missing+=("$pkg")
-done
-if [ ${#missing[@]} -gt 0 ]; then
-    echo "다음 패키지를 설치하세요: sudo apt install ${missing[*]}"
-fi
-
-echo "== 5. 동작 확인"
+echo "== 4. 동작 확인"
 .venv/bin/python -m src.config
 .venv/bin/python -m src.detector
 
