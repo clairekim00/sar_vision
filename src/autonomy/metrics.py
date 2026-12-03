@@ -68,6 +68,13 @@ def score_map(grid: OccupancyGrid, gt: GtGrid) -> MapScore:
     return MapScore(float(known.sum() * gt.cell ** 2), float(prec), float(rec), float(free_acc), int(seen_gt.sum()))
 
 
+def coverage(grid: OccupancyGrid, gt: GtGrid) -> float:
+    """탐색률: 정답에서 빈 칸 중 지도에서 FREE로 판정된 비율 (건물 안·막힌 곳 등 갈 수 없는 곳도 분모에 들어감)."""
+    state = resample_to(grid, gt)
+    free_gt = gt.occ == 0
+    return float((free_gt & (state == FREE)).sum() / max(free_gt.sum(), 1))
+
+
 def pose_error(est: np.ndarray, gt: np.ndarray) -> tuple[float, float]:
     """(거리 오차 m, 방향 오차 도)."""
     d = float(np.hypot(est[0] - gt[0], est[1] - gt[1]))

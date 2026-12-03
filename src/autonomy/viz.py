@@ -17,7 +17,8 @@ from .sensors import GtGrid, Scan
 
 
 def render(grid: OccupancyGrid, gt: GtGrid | None = None, traj_gt: list | None = None, traj_used: list | None = None,
-           last: tuple[Scan, np.ndarray] | None = None, scale: int | None = None, title: str = "") -> np.ndarray:
+           last: tuple[Scan, np.ndarray] | None = None, scale: int | None = None, title: str = "",
+           plan=None) -> np.ndarray:
     scale = scale or max(2, min(6, 720 // max(grid.w, grid.h)))     # 그림 한 변이 약 720 px
     cls = grid.classify()
     img = np.full((grid.h, grid.w, 3), 150, np.uint8)
@@ -45,6 +46,15 @@ def render(grid: OccupancyGrid, gt: GtGrid | None = None, traj_gt: list | None =
         if traj and len(traj) > 1:
             pts = np.array([px(p) for p in traj], np.int32)
             cv2.polylines(img, [pts], False, color, 2, cv2.LINE_AA)
+
+    if plan is not None:                        # 경계 탐색 계획: 후보 경계(하늘색), 경로(보라), 목표(빨강)
+        for f in getattr(plan, "frontiers", [])[:30]:
+            cv2.circle(img, px(f.xy), 3, (230, 200, 60), -1)
+        path = getattr(plan, "path", [])
+        if len(path) > 1:
+            cv2.polylines(img, [np.array([px(p) for p in path], np.int32)], False, (180, 40, 200), 2, cv2.LINE_AA)
+        if getattr(plan, "goal", None) is not None:
+            cv2.drawMarker(img, px(plan.goal.xy), (0, 0, 230), cv2.MARKER_CROSS, 14, 3)
 
     if last is not None:
         scan, pose = last

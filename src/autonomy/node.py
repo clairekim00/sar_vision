@@ -15,6 +15,7 @@ from datetime import datetime
 
 from ..config import AUTONOMY_DIR
 from . import viz
+from .explore import Explorer
 from .mapping import MappingSession
 from .sensors import KIND_EVENT, KIND_SCAN, GtGrid, Recorder, Scan
 
@@ -22,8 +23,10 @@ log = logging.getLogger("sar_vision.autonomy")
 
 
 class AutonomyNode:
-    def __init__(self, source, cell: float = 0.5, record: bool = True,
+    def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False,
                  png_every: float = 5.0, report_every: float = 30.0):
+        self.drive = drive
+        self.explorer: Explorer | None = None
         self.source = source
         self.cell = cell
         self.record = record
@@ -40,12 +43,17 @@ class AutonomyNode:
     def stop(self) -> None:
         self._stop.set()
         self._thread.join(timeout=3)
+        if self.explorer:
+            self.explorer.stop()                    # 로봇 정지 + 제어 반납 (Unity 자체 탐색으로)
         self._finish()
 
     def _new_run(self) -> None:
         """Unity가 새로 접속(= 새 Play)하면 지도와 녹화를 새로 시작."""
         self._finish()
         self.session = MappingSession(self.cell)
+        if self.drive:
+            self.explorer = Explorer(self.source.send_json)
+            log.info("경계 탐색 운전 시작: 스캔 정합 지도로 목표를 정해 로봇을 직접 운전")
         if self.record:
             self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")
             log.info("센서 녹화: %s", self.recorder.path)
@@ -63,6 +71,7 @@ class AutonomyNode:
         t_png = t_rep = time.monotonic()
         while not self._stop.is_set():
             items = self.source.poll_sensors(timeout=0.5)
+            latest = None
             for kind, body in items:
                 if kind == KIND_EVENT:
                     ev = json.loads(body.decode("utf-8"))
@@ -70,9 +79,15 @@ class AutonomyNode:
                         self._new_run()                 # Unity는 접속할 때마다 정답 격자를 먼저 보냄
                         self.session.on_gt_grid(GtGrid.from_event(ev))
                 elif kind == KIND_SCAN:
-                    self.session.on_scan(Scan.parse(body))
+                    scan = Scan.parse(body)
+                    self.session.on_scan(scan)              # 지도는 모든 스캔으로
+                    latest = scan
                 if self.recorder:
                     self.recorder.write(kind, body)
+            # 운전은 가장 최근 스캔 한 번만 (밀린 스캔마다 명령을 보내면 지난 상황으로 운전함)
+            if latest is not None and self.explorer is not None and "slam" in self.session.maps:
+                self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t)
+                self.session.overlay = self.explorer.plan
             now = time.monotonic()
             if self.session.scans and now - t_png >= self.png_every:
                 t_png = now

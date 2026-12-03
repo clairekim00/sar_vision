@@ -15,7 +15,7 @@ import numpy as np
 
 from . import viz
 from .grid import OccupancyGrid
-from .metrics import MapScore, pose_error, score_map
+from .metrics import MapScore, coverage, pose_error, score_map
 from .sensors import GtGrid, Scan
 from .slam import ScanMatcher
 
@@ -41,6 +41,8 @@ class MappingSession:
         self.distance = 0.0
         self.last: Scan | None = None
         self.scans = 0
+        self.overlay = None
+        self.timeline: list[tuple[float, float, float]] = []   # (Unity 시각 s, 주행 m, 탐색률) 10초마다         # 경계 탐색 계획 (explore.Plan) — 스캔 정합 지도에 그림
 
     # ── 입력 ──
     def on_gt_grid(self, g: GtGrid) -> None:
@@ -68,6 +70,8 @@ class MappingSession:
         for k, lst in self.err.items():
             if not lst or self.distance - lst[-1][0] > 1.0:
                 lst.append((self.distance, *pose_error(self.pose[k], s.gt)))
+        if self.gt_grid is not None and (not self.timeline or s.t - self.timeline[-1][0] >= 10.0):
+            self.timeline.append((s.t, self.distance, coverage(self.maps["gt"], self.gt_grid)))
         self.last = s
         self.scans += 1
 
@@ -90,6 +94,10 @@ class MappingSession:
 
     def summary(self) -> str:
         lines = [f"스캔 {self.scans}개, 주행 {self.distance:.0f} m"]
+        if self.gt_grid is not None and self.maps:
+            t0 = self.timeline[0][0] if self.timeline else 0.0
+            lines[0] += (f", 탐색률 {coverage(self.maps['gt'], self.gt_grid):.1%}"
+                         f" ({(self.last.t - t0) if self.last else 0:.0f}초)")
         if self.last is not None:
             for k in self.err:
                 d, a = pose_error(self.pose[k], self.last.gt)
@@ -117,7 +125,8 @@ class MappingSession:
                 title += " | reference"
             if sc:
                 title += f" | known {sc.known_m2:,.0f} m2  occ P {sc.occ_precision:.0%} R {sc.occ_recall:.0%}  free {sc.free_accuracy:.0%}"
-            imgs.append(viz.render(g, self.gt_grid, self.traj["gt"], self.traj[k] if k != "gt" else None, last, title=title))
+            imgs.append(viz.render(g, self.gt_grid, self.traj["gt"], self.traj[k] if k != "gt" else None, last, title=title,
+                                   plan=self.overlay if k == "slam" else None))
         if not imgs:
             return np.zeros((10, 10, 3), np.uint8)
         h = max(i.shape[0] for i in imgs)

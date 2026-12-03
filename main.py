@@ -5,6 +5,7 @@
     python main.py data            # Unity 합성 데이터 가져오기·검사·미리보기
     python main.py train           # 합성 데이터로 파인튜닝 → models/sar_person.pt
     python main.py eval            # yolo11n vs 파이프라인 기본 모델(sar_person_neg.pt) 비교
+    python main.py run --drive     # 자율주행: 스캔 정합 지도 + 경계 탐색으로 로봇 운전
     python main.py map             # 자율주행: 가장 최근 센서 녹화로 지도 다시 만들기·평가 (logs/autonomy/)
 
 다른 모델로 실행:  SAR_MODEL=yolo11n.pt python main.py   (또는 --model yolo11n.pt)
@@ -27,6 +28,8 @@ def cmd_run(args, settings: Settings) -> None:
         settings.conf = args.conf
     if args.model is not None:
         settings.model = args.model
+    if args.drive:
+        settings.drive = True
     Pipeline(settings).run(seconds=args.seconds)
 
 
@@ -69,6 +72,7 @@ def main() -> None:
     p.add_argument("--model", help=f"모델 (기본 {settings.model}), 예: {BASE_MODEL}")
     p.add_argument("--conf", type=float, help=f"탐지 임계값 (기본 {settings.conf})")
     p.add_argument("--seconds", type=float, help="이 시간 후 종료")
+    p.add_argument("--drive", action="store_true", help="자율주행: Python 경계 탐색이 로봇을 운전 (SAR_DRIVE=1과 같음)")
     p.set_defaults(func=cmd_run)
 
     p = sub.add_parser("data", help="Unity 합성 데이터 가져오기·검사")

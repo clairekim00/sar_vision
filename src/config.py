@@ -70,6 +70,7 @@ class Settings:
     autonomy: bool = True               # Unity 입력일 때 센서 패킷을 받아 지도 생성·녹화
     map_cell: float = 0.5               # 지도 칸 크기 (m)
     record_sensors: bool = True         # logs/autonomy/*.sarlog 로 센서 녹화 (python main.py map --replay 로 재생)
+    drive: bool = False                 # True: Python 경계 탐색이 로봇을 운전 (cmd_vel). False: 지도만 만들고 로봇은 Unity 자체 탐색
 
     # 로깅
     log_level: str = "INFO"
