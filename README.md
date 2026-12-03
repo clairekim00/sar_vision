@@ -5,7 +5,7 @@ Unity 재난 현장 시뮬레이션의 로봇 카메라(또는 영상 파일·�
 생존자를 확정하면 구조대 알림·스냅샷·로그를 남깁니다. 화면 표시는 Unity가 맡습니다 (별도 GUI 없음).
 누워 있거나 잔해에 깔린 사람을 잘 잡도록 Unity 합성 데이터로 YOLO를 파인튜닝합니다.
 
-> 개발 진행 상황은 [PLAN.md](PLAN.md)에 정리되어 있습니다.
+> 개발 진행 상황은 [PLAN.md](PLAN.md), 시스템 구조(Unity ↔ Python, 자율주행 모듈)는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 정리되어 있습니다.
 
 ## 설치
 

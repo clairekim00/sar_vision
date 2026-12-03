@@ -1,0 +1,178 @@
+# 아키텍처
+
+수색·구조(SAR) 로봇 시뮬레이션. **Unity**가 재난 현장·로봇 차체·센서·구조대를 시뮬레이션하고,
+**Python**이 사람 탐지(YOLO)와 자율주행(지도 만들기 → 위치 추정 → 탐색 → 경로 계획 → 회피)을 맡는다.
+둘은 TCP 한 연결(포트 5005)로 주고받는다.
+
+설계 원칙 하나: **정답(ground truth)은 평가에만 쓴다.** Unity는 정답 위치·정답 장애물 격자를 같이 보내지만,
+자율주행 알고리즘은 라이다와 노이즈 섞인 주행 기록만 입력으로 받는다. 정답은 지표 계산과 그림에만 쓰인다.
+
+## 1. 전체 구성
+
+```mermaid
+flowchart LR
+    subgraph Unity["Unity (Windows) — C:\sar_vision unity\SARVisionSim"]
+        Cam["로봇 카메라"]
+        Lidar["LidarSensor.cs<br/>360빔 10 Hz · 주행 기록(노이즈)"]
+        Robot["RobotController.cs<br/>차체 · 범퍼 비상 정지"]
+        Tracker["SurvivorTracker.cs<br/>탐지 → 생존자 확정"]
+        Rescue["RescueDispatcher / Team /<br/>Vehicle / Crew<br/>(구급차 · 구조대원)"]
+        FS["FrameStreamer.cs"]
+        Cam --> FS
+        Lidar --> FS
+        FS --> Robot
+        FS --> Tracker
+        Tracker --> Rescue
+    end
+
+    subgraph Python["Python (WSL2) — ~/sar_vision"]
+        VS["video_source.py<br/>UnitySource"]
+        Pipe["pipeline.py<br/>탐지 파이프라인"]
+        Det["detector.py<br/>YOLO (sar_person_neg.pt)"]
+        Node["autonomy/node.py<br/>자율주행 노드 (별도 스레드)"]
+        VS -- "프레임" --> Pipe
+        Pipe --> Det
+        VS -- "센서 패킷 · gt_grid" --> Node
+    end
+
+    FS <-->|"TCP 5005"| VS
+    Pipe -- "detections · alert_ack" --> VS
+    Node -- "cmd_vel · drive" --> VS
+```
+
+| 역할 | Unity | Python |
+|---|---|---|
+| 사람 탐지 | 카메라 프레임(JPEG)을 보냄, 탐지 결과로 생존자 확정·구조대 출동 | YOLO 추론, 탐지 결과를 돌려보냄, 생존자 알림·스냅샷·로그 |
+| 자율주행 | 라이다·주행 기록을 시뮬레이션, 받은 속도로 차체를 움직임, 범퍼 비상 정지 | 지도·위치 추정·탐색·경로 계획·회피, 속도 명령(cmd_vel) |
+| 평가 | 정답 위치·정답 장애물 격자를 보냄 | 지도·위치 오차·탐색률 지표, 그림 |
+
+탐지와 자율주행은 같은 연결을 쓰지만 서로 기다리지 않는다. 자율주행 노드는 별도 스레드에서
+센서 큐를 읽으므로 탐지 속도(GPU 약 17 fps)에 영향을 주지 않는다.
+
+## 2. 통신 규약
+
+한 TCP 연결. Python이 서버, Unity가 클라이언트(`localhost:5005`, WSL2가 전달). 끊기면 Python이 다시 기다린다.
+
+**Unity → Python**: `[uint32 big-endian 길이 N][N바이트 payload]`
+
+| `payload[0]` | 내용 | 받는 곳 |
+|---|---|---|
+| `0` | 프레임: `[uint32 BE frame_id][JPEG]` | 탐지 파이프라인 |
+| `1` | 이벤트 JSON: `survivor_confirmed` 등 | 탐지 파이프라인 |
+| `2` | 센서 패킷 (아래) | 자율주행 노드 |
+| `1` + `"type":"gt_grid"` | 정답 장애물 격자 (평가용, 접속마다 한 번) | 자율주행 노드 |
+
+센서 패킷 (little-endian, `src/autonomy/sensors.py`):
+
+```
+uint32 seq | float64 t | float32 odom x, y, θ | float32 gt x, y, θ
+| float32 angle_min, angle_inc, range_max | uint16 n | float32 ranges[n]   (0 = 반사 없음)
+```
+
+좌표계: 지도 x = Unity x, 지도 y = Unity z, θ = x축에서 반시계(라디안). `gt`는 평가에만 쓴다.
+
+**Python → Unity**: `[uint32 big-endian 길이 N][UTF-8 JSON]`
+
+| 메시지 | 뜻 |
+|---|---|
+| `{"type":"detections", ...}` | 프레임별 탐지 박스 |
+| `{"type":"alert_ack", "survivor_id", "snapshot"}` | 생존자 알림 처리 완료 |
+| `{"type":"cmd_vel", "lin": m/s, "ang": rad/s}` | 속도 명령 (반시계 +). 받으면 Unity 자체 탐색을 멈추고 이 속도로만 움직임. 0.5초 끊기면 정지 |
+| `{"type":"drive", "on": false}` | 제어 반납 → Unity 자체 탐색으로 복귀 |
+
+**에디터 원격 조작** (`Assets/Scripts/Editor/SarBridge.cs`): `SARBridge/cmd.txt`에 `refresh` / `play` / `stop`을 쓰면
+에디터가 0.5초 안에 실행하고, 상태는 `SARBridge/state.txt`(`compiling` / `playing` / `idle`), Unity 로그는 `SARBridge/console.log`.
+
+## 3. 자율주행: 스캔 하나가 처리되는 순서
+
+```mermaid
+flowchart TD
+    S["센서 패킷 (10 Hz)<br/>라이다 360빔 + 주행 기록"] --> M
+    subgraph Mapping["mapping.py · MappingSession"]
+        M["slam.py · ScanMatcher<br/>주행 기록으로 예측 → likelihood field에서<br/>거친→촘촘한 격자 탐색으로 위치 보정"]
+        G["grid.py · OccupancyGrid<br/>log-odds 점유 격자 0.5 m"]
+        M -- "추정 위치" --> G
+    end
+    G --> T["tracker.py · ObstacleTracker<br/>확실히 빈 칸에 찍힌 점 → 덩어리 → 트랙·속도"]
+    G --> P
+    subgraph Explore["explore.py · Explorer"]
+        P["planner.py · FrontierPlanner<br/>비용 지도 → 경계(frontier) 선택 → Dijkstra 경로"]
+        D["dwa.py · DWAFollower<br/>(v, w) 후보 2초 굴리기 → 차체 상자 충돌 검사<br/>움직이는 물체는 예측 위치로 검사 → 점수 최고"]
+        W["감시: 부딪힘 · 진척 없음 · 끼임 · 물체 기다림"]
+        P -- "경로" --> D
+        D --> W
+    end
+    T -- "움직이는 물체" --> D
+    W -- "다시 계획 · 목표 포기 · 탈출" --> P
+    D --> C["cmd_vel → Unity"]
+```
+
+| 모듈 | 하는 일 | 핵심 설정 |
+|---|---|---|
+| `sensors.py` | 센서 패킷·정답 격자 파싱, 녹화(`*.sarlog`) 쓰기·읽기 | |
+| `slam.py` | 스캔 정합(scan-to-map). 0.1 m 점 지도, 로봇 주변 ±32 m만 거리 변환 | 탐색 ±0.4 m / ±4°, `min_gain` 0.01 (특징 적은 곳에서 흘러가지 않게) |
+| `grid.py` | log-odds 점유 격자. `seen`(한 번이라도 본 칸) | 확실히 빈 칸에 찍힌 점은 +0.3만 → 지나가는 사람은 자국 없음, 멈춘 물체는 약 1.5초 뒤 장애물 |
+| `mapping.py` | 같은 스캔으로 지도 3장(정답 위치 / 주행 기록 / 스캔 정합) — 위치 추정 방법 비교용 | |
+| `tracker.py` | 움직이는 물체 추적 (구조대원·들것·구급차) | 5번 이상 관측, 0.4 m/s 이상 |
+| `planner.py` | 경계 탐색 + 전역 경로 | 차폭 절반 0.5 m 안은 못 지나감, 1.4 m까지 비용. 경계는 한 번도 안 본 칸 옆만 |
+| `dwa.py` | 지역 회피 (Dynamic Window Approach) | 차체 0.72×0.5 m 상자(Unity `BodyHalf`), 2초 앞, 다가오는 물체엔 후진 양보 |
+| `control.py` | pure pursuit + 앞 막히면 정지 — 2단계 방식, 비교 기준(`local_planner="pp"`) | |
+| `explore.py` | 위를 묶는 운전자. 목표 관리, 실패 목표 블랙리스트, 감시·탈출 | 진척 감시 30초, 끼임 3초 |
+| `node.py` | 실시간 노드: 센서 큐 → 위 순서, 녹화, `logs/autonomy/live.png` 5초 갱신 | |
+| `metrics.py` · `viz.py` | 지표(장애물 정밀도·재현율, 빈 칸 정확도, 위치 오차, 탐색률), 그림 | |
+
+## 4. 정답 데이터의 분리
+
+```mermaid
+flowchart LR
+    subgraph In["알고리즘 입력"]
+        R["라이다 ranges"]
+        O["주행 기록 odom<br/>(거리 비례 노이즈 + 방향 쏠림)"]
+    end
+    subgraph GT["평가 전용"]
+        GP["정답 위치 gt"]
+        GG["정답 장애물 격자 gt_grid"]
+    end
+    In --> A["slam · grid · tracker · planner · dwa"]
+    A --> E["metrics.py"]
+    GT --> E
+    GT --> V["viz.py (옅은 빨강 = 정답 장애물)"]
+```
+
+`mapping.py`가 정답 위치로도 지도를 한 장 만들지만, 이것은 "위치 오차가 0일 때의 최선" 기준선이다.
+운전(`explore.py`)은 언제나 스캔 정합 지도와 스캔 정합 위치만 받는다.
+
+Unity 쪽 로봇이 원래 받던 정답(시작할 때 `Physics.CheckBox`로 만든 전체 장애물 지도 `NavGrid`, 정확한 `transform.position`,
+미리 깐 탐색 지점)은 `cmd_vel`을 받는 동안 쓰이지 않는다. 범퍼 비상 정지만 차체 물리로 남아 있다
+(실제 로봇의 범퍼 스위치에 해당).
+
+## 5. 실험 도구
+
+| 도구 | 용도 |
+|---|---|
+| `python main.py run --drive` | Unity와 실시간 주행. 센서를 `logs/autonomy/run_*.sarlog`로 녹화 |
+| `python main.py map [--replay 파일]` | 녹화 재생으로 지도·위치 추정만 다시 돌림 (Unity 없이, 약 130 스캔/초). 스캔 정합 파라미터 실험에 씀 |
+| `python -m src.autonomy.sim2d` | Unity 없는 2D 닫힌 루프 시뮬레이터. 방·문·잔해 + 로봇을 피하지 않는 보행자 5명·차량 1대, 차체는 Unity와 같은 상자 |
+| `python -m src.autonomy.sim2d --compare --seeds 0 1 2` | pp(2단계) vs dwa(3단계) 표: 완료 시각, 탐색률, 막힌 이동, 물체 접촉, 블랙리스트 |
+
+Unity 주행은 느리고 매번 다르므로(구조대·구급차가 움직임), 알고리즘 문제는 대개 **sim2d에서 재현 → 고침 → 녹화 재생으로 확인 → Unity로 최종 확인** 순서로 다룬다.
+
+## 6. 사람 탐지 쪽 (요약)
+
+- `detector.py`: YOLO11n을 Unity 합성 데이터(누운·깔린 사람)와 잔해 빈 장면(오탐 줄이기)으로 파인튜닝한 `models/sar_person_neg.pt`.
+- `pipeline.py`: 프레임마다 추론 → 탐지 결과를 Unity로. Unity `SurvivorTracker`가 카메라 레이캐스트로 탐지를 월드 위치에 놓고
+  여러 프레임에 걸쳐 확정하면 `survivor_confirmed` → Python이 알림·스냅샷·로그(`alert_ack`) → Unity가 구조대 출동.
+- 학습·평가: `dataset.py`, `train.py`, `evaluate.py` (`python main.py data | train | eval`).
+
+아직 연결 안 된 것: 생존자 위치는 Unity의 정답 카메라 위치로 계산된다. 자율주행의 스캔 정합 위치·지도 좌표로 옮기는 것이 다음 단계다.
+
+## 7. 진행 단계
+
+| 단계 | 내용 | 상태 |
+|---|---|---|
+| 1 | 라이다·주행 기록 시뮬레이션, 점유 격자, 스캔 정합 | 완료 (12-02) |
+| 2 | 경계 탐색 + 전역 경로, Python이 로봇 운전 | 완료 (12-02) |
+| 3 | DWA 지역 회피, 움직이는 물체 추적·양보 | 완료 (12-03) |
+| 다음 | 루프 클로저, 라이다 아래 낮은 잔해(깊이 카메라), 탐지를 지도 좌표로 | |
+
+결과 수치와 실패 기록은 [WORKLOG.md](../WORKLOG.md).
