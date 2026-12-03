@@ -262,7 +262,8 @@ def compare(seeds: list[int], seconds: float, agents: bool = True) -> list[dict]
             rows.append(run(seconds, seed, AUTONOMY_DIR / f"sim2d_{local}_s{seed}.png", local, agents, quiet=True))
     cols = [("local", "{}"), ("seed", "{}"), ("t", "{:.0f}"), ("finished", "{}"), ("cov", "{:.1%}"), ("dist", "{:.0f}"),
             ("collisions", "{}"), ("coll_agent", "{}"), ("contacts", "{}"), ("contacts_moving", "{}"), ("min_gap", "{:.2f}"),
-            ("blacklisted", "{}"), ("bumps", "{}"), ("blocked_replans", "{}"), ("dyn_waits", "{}"), ("slam_err", "{:.2f}")]
+            ("blacklisted", "{}"), ("bumps", "{}"), ("blocked_replans", "{}"), ("dyn_waits", "{}"), ("stalls", "{}"),
+            ("yield", "{}"), ("back_rot", "{}"), ("back_block", "{}"), ("turn_arc", "{}"), ("slam_err", "{:.2f}")]
     lines = [" | ".join(c for c, _ in cols)]
     for r in rows:
         lines.append(" | ".join(f.format(r.get(c, "-")) for c, f in cols))

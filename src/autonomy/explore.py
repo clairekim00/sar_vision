@@ -8,7 +8,7 @@
     - 전진 명령 중인데 stuck_time초 동안 0.3 m도 못 가면: 라이다에 안 보이는 장애물(낮은 잔해 등)에
       부딪힌 것 → 앞 1 m를 '부딪힌 곳'으로 지도에 표시하고 그 목표는 블랙리스트
     - 목표에 goal_timeout초 안에 못 가면 블랙리스트
-    - 진척 감시: 목표가 있는데 stall_time초 동안 stall_dist m도 못 움직이면 (제자리 회전 반복·끼임 등, 목표가 계속 바뀌어
+    - 진척 감시: 목표가 있는데 stall_time초 구간 동안 순이동이 stall_dist m 미만이면 (제자리 회전 반복·끼임 등, 목표가 계속 바뀌어
       goal_timeout이 안 걸리는 경우) 지금 목표를 블랙리스트하고 escape_time초 뒤로 빠짐
     - 갈 경계가 계속 없으면 탐색 완료 → 정지하고 제어 반납
 정답 위치·지도는 쓰지 않는다.
@@ -34,7 +34,7 @@ class Explorer:
     def __init__(self, send: Callable[[dict], bool], planner: FrontierPlanner | None = None,
                  follower: PathFollower | None = None, replan_every: float = 3.0, goal_timeout: float = 60.0,
                  stuck_time: float = 5.0, block_replan: float = 2.0, local: str = "dwa", dyn_wait: float = 8.0,
-                 stall_time: float = 30.0, stall_dist: float = 0.5, escape_time: float = 1.5):
+                 stall_time: float = 30.0, stall_dist: float = 1.0, escape_time: float = 1.5):
         self.send = send
         self.planner = planner or FrontierPlanner()
         self.local = local
@@ -136,15 +136,18 @@ class Explorer:
             self._progress = (None, now)
 
         # 진척 감시 (움직이는 물체 기다리는 중은 제외)
+        # 고정 구간: stall_time초마다 구간 시작 위치에서 순이동이 stall_dist 미만이면 진척 없음
+        # (앞뒤로 왔다 갔다 하면 순이동이 작음 — 기준점을 움직일 때마다 새로 잡으면 못 잡음: 2026-12-03 Unity 82초 맴돎)
+        # (움직이는 물체를 기다리는 중이어도 셈: 멈춘 물체가 깜빡여 '움직임'으로 잡히면 끝없이 기다릴 수 있음)
         sp, st = self._stall
-        # (움직이는 물체를 기다리는 중이어도 셈: 멈춘 물체가 깜빡여 '움직임'으로 잡히면 끝없이 기다릴 수 있음 — 2026-12-03 Unity 115초)
-        if sp is None or np.hypot(*(pose[:2] - sp)) > self.stall_dist or self.plan is None:
+        if sp is None or self.plan is None:
             self._stall = (pose[:2].copy(), now)
         elif now - st > self.stall_time:
-            self.stats["stalls"] += 1
-            log.info("진척 없음: %.0f초 동안 %.1f m 안에 머묾 → 목표 포기, 뒤로 빠짐", now - st, self.stall_dist)
-            self._fail_goal(now, "진척 없음")
-            self._escape_until = now + self.escape_time
+            if np.hypot(*(pose[:2] - sp)) < self.stall_dist:
+                self.stats["stalls"] += 1
+                log.info("진척 없음: %.0f초 동안 순이동 %.1f m 미만 → 목표 포기, 빠져나옴", now - st, self.stall_dist)
+                self._fail_goal(now, "진척 없음")
+                self._escape_until = now + self.escape_time
             self._stall = (pose[:2].copy(), now)
         # 끼임: 회전 명령을 내리는데 wedge_time초 동안 방향이 5°도 안 바뀌고 제자리 → 바로 뒤로 빠짐
         wp, wt = self._wedge

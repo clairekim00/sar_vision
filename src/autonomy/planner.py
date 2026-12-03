@@ -44,7 +44,7 @@ class Plan:
 class FrontierPlanner:
     def __init__(self, robot_radius: float = 0.8, min_frontier: int = 4, size_gain: float = 0.3,
                  min_goal_dist: float = 1.5, blacklist_radius: float = 2.0, blacklist_sec: float = 120.0,
-                 lethal_radius: float = 0.5, inflation: float = 0.6, inflation_cost: float = 4.0):
+                 lethal_radius: float = 0.5, inflation: float = 0.6, inflation_cost: float = 8.0):
         self.robot_radius = robot_radius
         self.lethal_radius, self.inflation, self.inflation_cost = lethal_radius, inflation, inflation_cost
         self.penalty: np.ndarray | None = None

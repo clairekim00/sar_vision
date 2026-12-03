@@ -28,19 +28,21 @@ class DWAFollower(PathFollower):
     def __init__(self, v_max: float = 1.0, w_max: float = 1.2, acc_v: float = 2.0, acc_w: float = 3.0,
                  horizon: float = 2.0, dt: float = 0.2, window_dt: float = 0.5, nv: int = 6, nw: int = 13,
                  half_len: float = 0.72, half_wid: float = 0.5, margin: float = 0.12, sense: float = 4.0,
-                 dyn_margin: float = 0.5, v_back: float = 0.4, **kw):
+                 dyn_margin: float = 0.5, v_back: float = 0.4, hug_clear: float = 0.45, **kw):
         super().__init__(v_max=v_max, w_max=w_max, **kw)
         self.acc_v, self.acc_w = acc_v, acc_w
         self.horizon, self.dt, self.window_dt = horizon, dt, window_dt
         self.nv, self.nw = nv, nw
         self.half_len, self.half_wid, self.margin = half_len, half_wid, margin
         self.sense, self.dyn_margin, self.v_back = sense, dyn_margin, v_back
+        self.hug_clear = hug_clear
         self.v, self.w = 0.0, 0.0                    # 지난 명령 (= 지금 속도 추정)
         self.best_traj: np.ndarray | None = None     # 고른 궤적 (그림용, 월드 좌표)
         self.yielding = False
         self._rot_dir = 0.0
         self._t, self._t_flip = 0.0, -1e9
-        self.stats = {"steps": 0, "no_path": 0, "yield": 0, "dyn_slow": 0}
+        # back_rot: 제자리 회전이 막혀 후진, back_block: 앞이 붙어 막혀 후진, turn_arc: 원호로 틀기, yield: 물체에 양보 후진
+        self.stats = {"steps": 0, "no_path": 0, "yield": 0, "dyn_slow": 0, "back_rot": 0, "back_block": 0, "turn_arc": 0}
 
     def set_path(self, path) -> None:
         super().set_path(path)
@@ -146,8 +148,11 @@ class DWAFollower(PathFollower):
         dyn_pen = np.clip((self.dyn_margin + 1.0 - dmin) / (self.dyn_margin + 1.0), 0, 1)
         # 전역 경로에서 벗어난 정도 (끝점 ↔ 남은 경로 선분 최소 거리): 모서리를 질러 장애물 쪽으로 가지 않게
         off = self._path_dist(end[:, :2])
+        # 벽에 바짝 붙어 달리지 않게: 여유가 hug_clear보다 작으면 큰 벌점 (붙어 달리면 차체 모서리가 걸려 돌 수 없음 —
+        # 2026-12-03 Unity: 벽 옆 0.14 m로 달리다 회전이 막혀 뒤로 빠지기 666번)
+        hug = np.clip((self.hug_clear - clear.min(1)) / self.hug_clear, 0, 1)
         score = (1.2 * progress + 0.8 * (1 - head) + 0.5 * cmin + 0.2 * vs / self.v_max - 1.0 * dyn_pen
-                 - 0.4 * np.minimum(off, 2.0))
+                 - 0.4 * np.minimum(off, 2.0) - 1.0 * hug)
 
         alpha = wrap(math.atan2(tgt[1] - pose[1], tgt[0] - pose[0]) - pose[2])
         if abs(alpha) > self.rotate_in_place:
@@ -165,11 +170,16 @@ class DWAFollower(PathFollower):
                         self._t_flip = self._t
                     self._rot_dir = sgn
                     return self._out(cmd)
-            # 어느 쪽으로도 못 돎 (구석에 끼임): 뒤로 조금 빠짐
+            # 제자리에서 못 돎 (벽 옆·구석): 앞뒤로 조금씩 움직이며 목표 쪽으로 트는 작은 원호 (세 번 꺾어 돌기)
+            cmd = self._turn_arc(pose, pts, pref, c0)
+            if cmd is not None:
+                self.stats["turn_arc"] += 1
+                return self._out(cmd)
+            # 그것도 안 되면 뒤로 조금 빠짐
             back = self._rollout(pose, np.array([-self.v_back]), np.array([0.0]))
             if self._box_clearance(back, pts)[0, :3].min() >= min(self.margin, c0 - 0.02):
                 self.best_traj = back[0]
-                self.stats["back_out"] = self.stats.get("back_out", 0) + 1
+                self.stats["back_rot"] += 1
                 return self._out(Command(-self.v_back, 0.0))
         else:
             self._rot_dir = 0.0
@@ -198,7 +208,7 @@ class DWAFollower(PathFollower):
             back = self._rollout(pose, np.array([-self.v_back * 0.6]), np.array([0.0]))
             if self._box_clearance(back[:, :4], pts).min() >= min(self.margin, c0 - 0.02):
                 self.best_traj = back[0]
-                self.stats["back_out"] = self.stats.get("back_out", 0) + 1
+                self.stats["back_block"] += 1
                 return self._out(Command(-self.v_back * 0.6, 0.0, blocked=True))
         # 돌 수 있으면 목표 쪽으로 천천히 회전, 아니면 정지
         rot = ok & (vs < 0.05) & (np.abs(ws) > 0.1)
@@ -207,6 +217,24 @@ class DWAFollower(PathFollower):
             cand = np.where(rot & (np.sign(ws) == np.sign(alpha)), ws, 0.0)
             w = float(cand[np.argmax(np.abs(cand))]) * 0.5
         return self._out(Command(0.0, w, blocked=True, dynamic=threat is not None or self._near_dyn(pose, tracks)))
+
+    def _turn_arc(self, pose: np.ndarray, pts: np.ndarray, sgn: float, c0: float) -> Command | None:
+        """제자리 회전이 막혔을 때: v = ±0.25, w = sgn 방향 원호 중 1초 동안 안 닿고 여유가 가장 큰 것.
+        벽에서 멀어지는 쪽(여유 증가)을 우선하므로 몇 번 앞뒤로 오가며 방향을 바꿈."""
+        best, best_s = None, -np.inf
+        for v in (0.25, -0.25):
+            for w in (self.w_max, self.w_max * 0.6):
+                tr = self._rollout(pose, np.array([v]), np.array([sgn * w]))[:, :5]
+                cl = self._box_clearance(tr, pts)
+                if cl.min() < min(self.margin * 0.5, c0 - 0.02):
+                    continue
+                sc = float(cl[0, -1]) + 0.1 * w + (0.05 if v > 0 else 0.0)
+                if sc > best_s:
+                    best, best_s = (v, sgn * w, tr[0]), sc
+        if best is None:
+            return None
+        self.best_traj = best[2]
+        return Command(best[0], best[1])
 
     def _rotate(self, pose: np.ndarray, pts: np.ndarray, sgn: float, c0: float) -> Command | None:
         """sgn 방향 제자리 회전: 차체가 0.6초 동안 돌아도 안 닿는 가장 빠른 각속도."""
