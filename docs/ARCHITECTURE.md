@@ -14,12 +14,14 @@ flowchart LR
     subgraph Unity["Unity (Windows) — unity_sim/ (C:\sar_vision\unity_sim)"]
         Cam["로봇 카메라"]
         Lidar["LidarSensor.cs<br/>360빔 10 Hz · 주행 기록(노이즈)"]
+        Depth["DepthSensor.cs<br/>깊이 카메라 48×24 · 라이다 높이 아래 잔해"]
         Robot["RobotController.cs<br/>차체 · 범퍼 비상 정지"]
         Tracker["SurvivorTracker.cs<br/>탐지 → 생존자 확정"]
         Rescue["RescueDispatcher / Team /<br/>Vehicle / Crew<br/>(구급차 · 구조대원)"]
         FS["FrameStreamer.cs"]
         Cam --> FS
         Lidar --> FS
+        Depth --> FS
         FS --> Robot
         FS --> Tracker
         Tracker --> Rescue
@@ -61,6 +63,8 @@ flowchart LR
 | `1` | 이벤트 JSON: `survivor_confirmed` 등 | 탐지 파이프라인 |
 | `2` | 센서 패킷 (아래) | 자율주행 노드 |
 | `1` + `"type":"gt_grid"` | 정답 장애물 격자 (평가용, 접속마다 한 번) | 자율주행 노드 |
+| `1` + `"type":"depth"` | 깊이 카메라 48×24 (uint16 mm, base64). 스캔 패킷 바로 뒤에 같은 `seq`로 (`DepthSensor.cs`) | 자율주행 노드 |
+| `1` + `"type":"gt_low"` | 정답 낮은 장애물 격자 (평가용, 접속마다 한 번) | 자율주행 노드 |
 
 센서 패킷 (little-endian, `src/autonomy/sensors.py`):
 
@@ -111,6 +115,7 @@ flowchart TD
 |---|---|---|
 | `sensors.py` | 센서 패킷·정답 격자 파싱, 녹화(`*.sarlog`) 쓰기·읽기 | |
 | `slam.py` | 스캔 정합(scan-to-map). 0.1 m 점 지도, 로봇 주변 ±32 m만 거리 변환 | 탐색 ±0.4 m / ±4°, `min_gain` 0.01 (특징 적은 곳에서 흘러가지 않게) |
+| `depth.py` | 깊이 카메라 → 3D 점 → 바닥 위 높이로 분류해 **낮은 장애물 격자**(0.25 m)에 누적. 라이다 높이(0.8 m) 아래 잔해를 플래너·DWA에 장애물로 줌 | 0.45~0.75 m = 장애물(차체가 걸림), 0.12 m 미만 = 바닥(비움 증거), 그 사이는 타고 넘음 |
 | `grid.py` | log-odds 점유 격자. `seen`(한 번이라도 본 칸) | 확실히 빈 칸에 찍힌 점은 +0.3만 → 지나가는 사람은 자국 없음, 멈춘 물체는 약 1.5초 뒤 장애물 |
 | `mapping.py` | 같은 스캔으로 지도 3장(정답 위치 / 주행 기록 / 스캔 정합) — 위치 추정 방법 비교용 | |
 | `tracker.py` | 움직이는 물체 추적 (구조대원·들것·구급차) | 5번 이상 관측, 0.4 m/s 이상 |
@@ -127,11 +132,13 @@ flowchart TD
 flowchart LR
     subgraph In["알고리즘 입력"]
         R["라이다 ranges"]
+        DP["깊이 이미지 depth"]
         O["주행 기록 odom<br/>(거리 비례 노이즈 + 방향 쏠림)"]
     end
     subgraph GT["평가 전용"]
         GP["정답 위치 gt"]
         GG["정답 장애물 격자 gt_grid"]
+        GL["정답 낮은 장애물 gt_low"]
     end
     In --> A["slam · grid · tracker · planner · dwa"]
     A --> E["metrics.py"]
@@ -153,6 +160,8 @@ Unity 쪽 로봇이 원래 받던 정답(시작할 때 `Physics.CheckBox`로 만
 | `python main.py run --drive` | Unity와 실시간 주행. 센서를 `logs/autonomy/run_*.sarlog`로 녹화 |
 | `python main.py map [--replay 파일]` | 녹화 재생으로 지도·위치 추정만 다시 돌림 (Unity 없이, 약 130 스캔/초). 스캔 정합 파라미터 실험에 씀 |
 | `python -m src.autonomy.sim2d` | Unity 없는 2D 닫힌 루프 시뮬레이터. 방·문·잔해 + 로봇을 피하지 않는 보행자 5명·차량 1대, 차체는 Unity와 같은 상자 |
+| `python -m src.autonomy.sim2d --low 40 [--depth]` | 라이다에 안 보이는 낮은 잔해 40개(차체를 막는 27개 + 타고 넘는 13개) 추가, `--depth`면 깊이 카메라로 감지 |
+| `python tools/eval_sim2d.py --configs low-lidar low-depth clean-depth dwa+loop` | 낮은 잔해 8시드 평가 (걸림 횟수, 낮은 장애물 지도 재현율·정밀도) |
 | `python -m src.autonomy.sim2d --compare --seeds 0 1 2` | pp(2단계) vs dwa(3단계) 표: 완료 시각, 탐색률, 막힌 이동, 물체 접촉, 블랙리스트 |
 
 Unity 주행은 느리고 매번 다르므로(구조대·구급차가 움직임), 알고리즘 문제는 대개 **sim2d에서 재현 → 고침 → 녹화 재생으로 확인 → Unity로 최종 확인** 순서로 다룬다.

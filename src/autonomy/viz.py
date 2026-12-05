@@ -2,7 +2,7 @@
 
 배경: 미관측 = 회색, 빈 칸 = 흰색, 장애물 = 검정 (정답 장애물은 옅은 빨강으로 겹쳐 표시)
 궤적: 정답 = 초록, 지도를 만들 때 쓴 위치(주행 기록 또는 추정) = 파랑
-마지막 스캔 끝점 = 주황 점
+마지막 스캔 끝점 = 주황 점, 깊이 카메라가 본 낮은 장애물 = 황갈색 사각형
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ from .sensors import GtGrid, Scan
 
 def render(grid: OccupancyGrid, gt: GtGrid | None = None, traj_gt: list | None = None, traj_used: list | None = None,
            last: tuple[Scan, np.ndarray] | None = None, scale: int | None = None, title: str = "",
-           plan=None) -> np.ndarray:
+           plan=None, low: np.ndarray | None = None, low_cell: float = 0.25) -> np.ndarray:
     scale = scale or max(2, min(6, 720 // max(grid.w, grid.h)))     # 그림 한 변이 약 720 px
     cls = grid.classify()
     img = np.full((grid.h, grid.w, 3), 150, np.uint8)
@@ -46,6 +46,12 @@ def render(grid: OccupancyGrid, gt: GtGrid | None = None, traj_gt: list | None =
         if traj and len(traj) > 1:
             pts = np.array([px(p) for p in traj], np.int32)
             cv2.polylines(img, [pts], False, color, 2, cv2.LINE_AA)
+
+    if low is not None and len(low):               # 깊이 카메라가 본 낮은 장애물 (라이다에 안 보이는 것): 황갈색 사각형
+        half = max(1, int(low_cell / grid.cell * scale / 2))
+        for q in low:
+            x, y = px(q)
+            cv2.rectangle(img, (x - half, y - half), (x + half, y + half), (0, 150, 220), -1)
 
     explorer = plan if hasattr(plan, "planner") else None     # Explorer를 받으면 계획 + 트랙 + DWA 궤적
     if explorer is not None:

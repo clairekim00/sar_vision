@@ -13,7 +13,7 @@ from pathlib import Path
 from ..config import AUTONOMY_DIR
 from . import viz
 from .mapping import MappingSession
-from .sensors import Dets, FrameMeta, GtGrid, GtPeople, Scan, read_recording
+from .sensors import DepthFrame, Dets, FrameMeta, GtGrid, GtLow, GtPeople, Scan, read_recording
 
 log = logging.getLogger("sar_vision.autonomy")
 
@@ -30,8 +30,12 @@ def run(path: Path | None = None, cell: float = 0.5, out: Path | None = None, ev
     t0 = time.perf_counter()
     s = MappingSession(cell)
     for item in read_recording(path):
-        if isinstance(item, GtGrid):
+        if isinstance(item, GtLow):
+            s.on_gt_low(item)
+        elif isinstance(item, GtGrid):
             s.on_gt_grid(item)
+        elif isinstance(item, DepthFrame):
+            s.on_depth(item)
         elif isinstance(item, FrameMeta):
             s.on_meta(item)
         elif isinstance(item, Dets):

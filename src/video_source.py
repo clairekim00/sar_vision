@@ -279,7 +279,7 @@ class UnitySource(VideoSource):
                 except (UnicodeDecodeError, json.JSONDecodeError) as e:
                     log.warning("이벤트 해석 실패: %s", e)
                     continue
-                if ev.get("type") in ("gt_grid", "gt_people", "frame_meta"):     # 자율주행 노드가 받음 (스캔과 같은 순서로 녹화)
+                if ev.get("type") in ("gt_grid", "gt_people", "frame_meta", "depth", "gt_low"):     # 자율주행 노드가 받음 (스캔과 같은 순서로 녹화)
                     self._put_sensor(self.TYPE_EVENT, bytes(data[1:]))
                 else:
                     self._events.put(ev)

@@ -21,8 +21,9 @@ from ..config import AUTONOMY_DIR, setup_logging
 from . import viz
 from .explore import Explorer
 from .mapping import MappingSession
+from .depth import camera_rays
 from .metrics import coverage
-from .sensors import GtGrid, Scan
+from .sensors import DepthFrame, GtGrid, GtLow, Scan
 
 log = logging.getLogger("sar_vision.autonomy")
 
@@ -53,6 +54,32 @@ def make_world(size_m: float = 60.0, cell: float = 0.25, seed: int = 0) -> GtGri
         s = rng.uniform(0.6, 2.0)
         wall(x, y, x + s, y + s)
     return GtGrid(np.array([0.0, 0.0]), cell, occ, 0.8)
+
+
+BLOCK_H = 0.55          # 이보다 높은 낮은 잔해는 차체(바닥에서 0.55 m 위부터)가 걸림. 낮은 것은 타고 넘음 (Unity RobotController.BodyHalf와 같음)
+
+
+def make_low_debris(world: GtGrid, n: int = 14, seed: int = 0, keep_out=((8.0, 8.0), 3.0)) -> np.ndarray:
+    """라이다 높이(0.8 m) 아래 잔해: (h, w) float32 높이(m), 0 = 없음. 같은 격자(world와 같은 칸)에 만든다.
+    2/3은 차체를 막는 높이(0.6~0.75 m), 1/3은 타고 넘는 높이(0.2~0.4 m, 장애물로 표시되면 안 되는 미끼). 기존 벽·기둥 위에는 두지 않음."""
+    rng = np.random.default_rng(seed + 100)           # 세계(기둥) 난수와 분리 — 낮은 잔해를 켜도 기존 배치는 그대로
+    low = np.zeros(world.occ.shape, np.float32)
+    cell = world.cell
+    size_m = world.occ.shape[0] * cell
+    placed = 0
+    while placed < n:
+        x, y = rng.uniform(3, size_m - 3, 2)
+        w, d = rng.uniform(0.6, 1.4, 2)
+        h = rng.uniform(0.6, 0.75) if placed % 3 != 2 else rng.uniform(0.2, 0.4)
+        if np.hypot(x - keep_out[0][0], y - keep_out[0][1]) < keep_out[1]:
+            continue
+        a, b, c, e = int(x / cell), int(y / cell), int((x + w) / cell) + 1, int((y + d) / cell) + 1
+        pad = int(1.0 / cell)                            # 벽·기둥에서 1 m 떨어뜨려 문과 좁은 길을 막지 않음
+        if world.occ[max(b - pad, 0):e + pad, max(a - pad, 0):c + pad].any() or low[max(b - pad, 0):e + pad, max(a - pad, 0):c + pad].any():
+            continue
+        low[b:e, a:c] = h
+        placed += 1
+    return low
 
 
 class Agent:
@@ -103,8 +130,11 @@ class Sim2D:
     HALF_LEN, HALF_WID = 0.72, 0.5          # Unity RobotController.BodyHalf와 같은 차체 상자
 
     def __init__(self, world: GtGrid, start=(8.0, 8.0, 0.0), beams=360, rmax=30.0, seed=1,
-                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None):
+                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None, low=None):
         self.world = world
+        self.low = low                  # (h, w) 낮은 잔해 높이 또는 None
+        self.low_contacts = 0           # 낮은 잔해에 걸린 횟수 (걸리기 시작한 순간만 셈)
+        self._on_low = False
         self.agents: list[Agent] = list(agents or [])
         self.contacts = 0               # 움직이는 물체와 닿은 횟수 (닿기 시작한 순간만 셈)
         self.contacts_moving = 0        # 그중 로봇이 그쪽으로 움직이고 있던 것 (로봇 잘못)
@@ -128,6 +158,17 @@ class Sim2D:
         out[ok] = self.world.occ[c[..., 1][ok], c[..., 0][ok]] > 0
         return out
 
+    def low_height(self, xy: np.ndarray) -> np.ndarray:
+        """월드 점 (…, 2)의 낮은 잔해 높이 (m), 없으면 0."""
+        out = np.zeros(xy.shape[:-1], np.float32)
+        if self.low is None:
+            return out
+        c = np.floor((xy - self.world.origin) / self.world.cell).astype(int)
+        h, w = self.low.shape
+        ok = (c[..., 0] >= 0) & (c[..., 0] < w) & (c[..., 1] >= 0) & (c[..., 1] < h)
+        out[ok] = self.low[c[..., 1][ok], c[..., 0][ok]]
+        return out
+
     def _box_points(self, p: np.ndarray) -> np.ndarray:
         hl, hw = self.HALF_LEN, self.HALF_WID
         xs = np.linspace(-hl, hl, 7); ys = np.linspace(-hw, hw, 5)
@@ -146,6 +187,8 @@ class Sim2D:
         """움직일 수 없으면 이유 ("static"/"agent"). 물체와 이미 겹쳐 있으면(물체가 로봇 쪽으로 걸어 들어옴) 멀어지는 이동은 허용."""
         if self.occupied(self._box_points(p)).any():
             return "static"
+        if self.low is not None and (self.low_height(self._box_points(p)) >= BLOCK_H).any():
+            return "low"                                  # 라이다에 안 보이는 낮은 잔해에 차체가 걸림
         for ag in self.agents:
             g = self.agent_gap(p, ag)
             if g <= 0 and g < self.agent_gap(self.pose, ag) - 1e-6:
@@ -179,9 +222,12 @@ class Sim2D:
             self.pose = new
         else:
             self.collisions += 1
+            if why == "low" and not self._on_low:
+                self.low_contacts += 1
             if why == "agent":
                 self.collisions_agent += 1
             moved, dth = 0.0, 0.0
+        self._on_low = why == "low"
         # 주행 기록: 실제 이동 + 노이즈 (LidarSensor.cs와 같은 모델)
         sq = math.sqrt(moved)
         nf = moved * np.sign(lin) + self.rng.normal(0, self.tn * sq) if moved else 0.0
@@ -190,6 +236,34 @@ class Sim2D:
         self.odom[:2] += nf * np.array([math.cos(th), math.sin(th)])
         self.odom[2] = (self.odom[2] + nth + np.pi) % (2 * np.pi) - np.pi
         self.t += dt
+
+    # 깊이 카메라 (Unity DepthSensor.cs 기본값과 같음): 앞쪽 0.7 m, 바닥 위 0.45 m, 20° 숙임, 87°x58°, 최대 4 m, 48x24 화소
+    DEPTH = dict(w=48, h=24, hfov=87.0, vfov=58.0, pitch=20.0, fwd=0.7, left=0.0, height=0.45, rmax=4.0)
+
+    def depth(self) -> DepthFrame:
+        """광선을 따라 걸어가며 바닥(z=0)·벽(전 높이)·낮은 잔해(높이 이하)에 처음 닿는 거리 (z-depth) — 깊이 이미지."""
+        c = self.DEPTH
+        rays = camera_rays(c["w"], c["h"], c["hfov"], c["vfov"], c["pitch"])        # (h, w, 3), 광축 성분 1
+        ct, st = math.cos(self.pose[2]), math.sin(self.pose[2])
+        cam = self.pose[:2] + np.array([ct * c["fwd"] - st * c["left"], st * c["fwd"] + ct * c["left"]])
+        dxy = np.stack([ct * rays[..., 0] - st * rays[..., 1], st * rays[..., 0] + ct * rays[..., 1]], -1)   # (h, w, 2)
+        step = 0.03
+        ds = np.arange(0.1, c["rmax"], step)
+        pxy = cam + ds[None, None, :, None] * dxy[:, :, None, :]                    # (h, w, k, 2)
+        pz = c["height"] + ds[None, None, :] * rays[..., 2:3]                       # (h, w, k)
+        hit = (pz <= 0.0) | (self.occupied(pxy) & (pz <= 2.0))
+        if self.low is not None:
+            hit |= self.low_height(pxy) >= pz
+        first = hit.argmax(-1)
+        d = np.where(hit.any(-1), ds[first] - step / 2, 0.0)
+        noisy = d + self.rng.normal(0.0, 0.002 + 0.0015 * d ** 2)                   # 거리가 멀수록 노이즈 (구조광·ToF 깊이 카메라 수준)
+        d = np.where((d > 0) & (self.rng.random(d.shape) > 0.01), np.clip(noisy, 0.1, c["rmax"]), 0.0).astype(np.float32)
+        return DepthFrame(self.seq, self.t, c["hfov"], c["vfov"], c["pitch"], c["fwd"], c["left"], c["height"], c["rmax"], d)
+
+    def gt_low(self) -> GtLow | None:
+        if self.low is None:
+            return None
+        return GtLow(self.world.origin.copy(), self.world.cell, (self.low >= BLOCK_H).astype(np.uint8))
 
     def scan(self) -> Scan:
         inc = 2 * np.pi / self.beams
@@ -217,11 +291,16 @@ class Sim2D:
 
 
 def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", agents: bool = True,
-        quiet: bool = False, loop: bool = True) -> dict:
+        quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None) -> dict:
+    """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
+    sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀."""
     world = make_world(seed=seed)
-    sim = Sim2D(world, seed=seed + 1, agents=make_agents() if agents else None)
+    sim = Sim2D(world, seed=(seed + 1) if sim_seed is None else sim_seed, agents=make_agents() if agents else None,
+                low=make_low_debris(world, low, seed) if low else None)
     sess = MappingSession(cell=0.5, loop=loop)
     sess.on_gt_grid(world)
+    if depth and sim.low is not None:
+        sess.on_gt_low(sim.gt_low())
     sent: list[dict] = []
     ex = Explorer(lambda m: sent.append(m) or True, local=local)
     cmd = {"lin": 0.0, "ang": 0.0}
@@ -230,7 +309,9 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     while sim.t < seconds and not ex.finished:
         s = sim.scan()
         sess.on_scan(s)
-        c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t)
+        if depth:
+            sess.on_depth(sim.depth())
+        c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth else None)
         cmd = {"lin": c.lin, "ang": c.ang}
         sess.overlay = ex
         for _ in range(2):                       # 라이다 10 Hz, 물리 20 Hz
@@ -244,12 +325,17 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     res = {"local": local, "seed": seed, "t": sim.t, "finished": ex.finished, "dist": sess.distance,
            "cov": coverage(sess.maps["gt"], world), "slam_err": sess.error_stats("slam")[1],
            "collisions": sim.collisions, "coll_agent": sim.collisions_agent, "contacts": sim.contacts, "contacts_moving": sim.contacts_moving,
-           "min_gap": sim.min_agent_gap, **ex.stats, **getattr(ex.follower, "stats", {})}
+           "min_gap": sim.min_agent_gap, "low_contacts": sim.low_contacts,
+           **({f"low_{k}": v for k, v in sess.low.score(sim.gt_low(), world).items()} if depth and sess.low is not None and sim.low is not None else {}),
+           **ex.stats, **getattr(ex.follower, "stats", {})}
     log.info("2D 시뮬 끝 [%s seed %d]: %.0f초 (실제 %.0f초), %s, 막힌 이동 %d번, 물체 접촉 %d번 (로봇이 다가감 %d), 물체 최소 간격 %.2f m\n%s\n"
              "탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
              local, seed, sim.t, wall, "탐색 완료" if ex.finished else "시간 끝", sim.collisions, sim.contacts,
              sim.contacts_moving, sim.min_agent_gap, sess.summary(),
              100 * coverage(sess.maps["gt"], world), 100 * coverage(sess.maps["slam"], world))
+    if low:
+        log.info("낮은 잔해 %d개 (차체를 막는 것 %d개): 걸린 횟수 %d, 깊이 카메라 %s", low, int(round(low * 2 / 3)) , sim.low_contacts,
+                 "사용" if depth else "안 씀")
     log.info("탐색 통계: %s", res)
     viz.save(out or AUTONOMY_DIR / "sim2d.png", sess.render())
     return res
@@ -278,10 +364,12 @@ if __name__ == "__main__":
     ap.add_argument("--local", default="dwa", choices=["dwa", "pp"])
     ap.add_argument("--no-agents", action="store_true", help="움직이는 물체 없이")
     ap.add_argument("--compare", action="store_true", help="pp vs dwa 비교")
+    ap.add_argument("--low", type=int, default=0, help="라이다에 안 보이는 낮은 잔해 개수")
+    ap.add_argument("--depth", action="store_true", help="깊이 카메라로 낮은 장애물 감지")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     a = ap.parse_args()
     setup_logging("INFO")
     if a.compare:
         compare(a.seeds, a.seconds, not a.no_agents)
     else:
-        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents)
+        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth)

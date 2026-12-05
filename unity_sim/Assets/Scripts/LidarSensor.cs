@@ -8,6 +8,7 @@
 // 센서 패킷: FrameStreamer payload[0] = 2, 이후 little-endian
 //   uint32 seq | float64 t | float32 odomX, odomY, odomθ | float32 gtX, gtY, gtθ
 //   | float32 angleMin, angleInc, rangeMax | uint16 n | float32 ranges[n]   (0 = 반사 없음)
+// 깊이 카메라(낮은 잔해)는 DepthSensor.cs — 이 스캔 패킷을 보낸 직후 같은 seq로 깊이 이벤트를 보냄.
 // 정답 격자 (평가용 이벤트 JSON, 접속할 때마다 한 번):
 //   {"type":"gt_grid","min":[x,y],"cell":0.5,"w":W,"h":H,"z":라이다높이,"occ":"base64, 1바이트/칸, 1=장애물"}
 
@@ -92,7 +93,11 @@ public class LidarSensor : MonoBehaviour
         if (Time.time < _next) return;
         _next = Time.time + 1f / rate;
         Scan();
-        if (connected) _streamer.SendSensor(Pack());
+        if (connected)
+        {
+            _streamer.SendSensor(Pack());
+            if (DepthSensor.Instance != null) DepthSensor.Instance.Capture(_seq - 1);      // 같은 seq·같은 위치의 깊이 이미지 (낮은 잔해 감지)
+        }
     }
 
     float Gauss(float sigma)
@@ -148,7 +153,7 @@ public class LidarSensor : MonoBehaviour
         }
     }
 
-    float Ground()
+    public float Ground()
     {
         // 로봇 원점이 바닥 근처라고 보고, 아래로 쏴서 바닥 높이를 찾는다 (자기 몸 제외)
         Vector3 p = transform.position + Vector3.up * 2f;
@@ -220,6 +225,7 @@ public class LidarSensor : MonoBehaviour
         _streamer.SendEvent(json);
         Debug.Log($"[SAR] 라이다 정답 격자 전송 ({_gtW}x{_gtH})");
         SendGtPeople();
+        if (DepthSensor.Instance != null) DepthSensor.Instance.SendGtLow();
     }
 
     // 평가 전용: 실제 조난자 위치 (Python은 알고리즘에 쓰지 않고, 탐지 위치 오차를 잴 때만 비교)
