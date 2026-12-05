@@ -5,6 +5,14 @@
 
 표시: ✅ 성공 · ❌ 실패 · ❌→✅ 문제를 고쳐서 해결 · ⚠️ 남은 문제
 
+## 2026-12-06: 끼임 조사 시작 + 작업 도구 정리
+- ✅ `tools/bg.sh` (긴 실행을 백그라운드로 돌리고 `.bg/NAME.summary`만 읽음), `docs/FINDINGS.md`, `.claude/commands/` (start·investigate·wrapup) 추가. `CLAUDE.md`에 사용법 반영.
+- ⚠️ 끼임 분포 스캔 (clean-depth: 잔해 없음·깊이 카메라 켬, 600초, 17개 실행): 심한 끼임은 **world seed 2의 sim_seed 3 (wedged 44, stalls 8, 탐색률 86.2%)과 sim_seed 4 (41, 7, 93.5%)** 두 실행뿐, 둘 다 미완료. sim_seed 8은 wedged 12. 나머지 14개는 wedged 0~3. 다른 world seed 7개(0·1·3~7)도 0~2.
+  - 이전 세션의 trace (wedged 75·stalls 13, (25.4, 48.7)에 t≈179부터 고정, 같은 격자 칸 73건)가 이 표의 어느 실행인지는 확인 못 함.
+  - ❌ 원인은 아직 모름: 센서 사각 / 지도 오염 / DWA·탈출 로직 가설을 가리는 실험은 안 했음. 스캔은 통계만 모음.
+  - 다음: `seed=2, sim_seed=3`을 재현해 t≈179 부근의 라이다 점·로봇 지도·`escape_cmd` 출력을 찍는다.
+- (스캔 스크립트 첫 실행은 내가 `out`에 str을 넘겨 `viz.save`에서 죽음 → Path로 고쳐 다시 돌림. 소스 변경 없음)
+
 ## 2026-12-05: 위치 추정 평가 도구 (자율주행 다음 할 일 1번)
 - ✅ `tools/eval_slam.py`: 녹화(`logs/autonomy/run_*.sarlog`) 여러 개를 Unity 없이 재생해 위치 오차를 평균 (`--json`으로 저장).
   알고리즘을 바꿀 때 주행 1번이 아니라 이 평균으로 비교한다. 전체 재생 약 9분 (녹화 8개, 스캔 약 4만 개)
