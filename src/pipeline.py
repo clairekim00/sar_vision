@@ -140,6 +140,8 @@ class Pipeline:
             self._recent.append((fid, frame, dets))
 
         if self.is_unity:
+            if self.autonomy and dets:
+                self.autonomy.on_detections(self.source.last_frame_id, [(d.x1, d.y1, d.x2, d.y2, d.conf) for d in dets])
             self.source.send_json({
                 "type": "detections",
                 "id": self.source.last_frame_id,

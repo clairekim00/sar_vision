@@ -17,7 +17,9 @@ from ..config import AUTONOMY_DIR
 from . import viz
 from .explore import Explorer
 from .mapping import MappingSession
-from .sensors import KIND_EVENT, KIND_SCAN, GtGrid, Recorder, Scan
+from collections import deque
+
+from .sensors import KIND_DETS, KIND_EVENT, KIND_SCAN, Dets, FrameMeta, GtGrid, GtPeople, Recorder, Scan
 
 log = logging.getLogger("sar_vision.autonomy")
 
@@ -34,8 +36,14 @@ class AutonomyNode:
         self.png_every, self.report_every = png_every, report_every
         self.session = MappingSession(cell)
         self.recorder: Recorder | None = None
+        self._dets_in: deque[Dets] = deque(maxlen=200)      # 탐지 스레드(파이프라인)가 넣고 노드 스레드가 꺼냄
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="autonomy")
+
+    def on_detections(self, frame_id: int, boxes) -> None:
+        """파이프라인 스레드에서 호출: 한 프레임의 YOLO 탐지 (boxes: [(x1, y1, x2, y2, conf), ...])."""
+        import numpy as np
+        self._dets_in.append(Dets(int(frame_id), np.array(boxes, dtype=float).reshape(-1, 5)))
 
     def start(self) -> None:
         self._thread.start()
@@ -81,12 +89,21 @@ class AutonomyNode:
                     if ev.get("type") == "gt_grid":
                         self._new_run()                 # Unity는 접속할 때마다 정답 격자를 먼저 보냄
                         self.session.on_gt_grid(GtGrid.from_event(ev))
+                    elif ev.get("type") == "gt_people":
+                        self.session.on_gt_people(GtPeople.from_event(ev))
+                    elif ev.get("type") == "frame_meta":
+                        self.session.on_meta(FrameMeta.from_event(ev))
                 elif kind == KIND_SCAN:
                     scan = Scan.parse(body)
                     self.session.on_scan(scan)              # 지도는 모든 스캔으로
                     latest = scan
                 if self.recorder:
                     self.recorder.write(kind, body)
+            while self._dets_in:                                  # 탐지 결과 (프레임 메타와 id로 짝지어 지도 좌표로)
+                d = self._dets_in.popleft()
+                self.session.on_dets(d)
+                if self.recorder:
+                    self.recorder.write(KIND_DETS, d.to_json())
             # 운전은 가장 최근 스캔 한 번만 (밀린 스캔마다 명령을 보내면 지난 상황으로 운전함)
             if latest is not None and self.explorer is not None and "slam" in self.session.maps:
                 self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t)
