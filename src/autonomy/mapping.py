@@ -17,6 +17,7 @@ from . import viz
 from .grid import OccupancyGrid
 from .metrics import MapScore, coverage, pose_error, score_map
 from .sensors import GtGrid, Scan
+from .loop import LoopCloser
 from .slam import ScanMatcher
 
 log = logging.getLogger("sar_vision.autonomy")
@@ -28,12 +29,15 @@ LABELS = {"gt": "ground truth", "odom": "odometry", "slam": "scan matching"}
 class MappingSession:
     POSES = ("gt", "odom", "slam")
 
-    def __init__(self, cell: float = 0.5, slam: bool = True):
+    def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None):
         self.cell = cell
+        self.use_loop = loop and slam
+        self.loop_params = loop_params
         self.poses_used = self.POSES if slam else ("gt", "odom")
         self.gt_grid: GtGrid | None = None
         self.maps: dict[str, OccupancyGrid] = {}
         self.matcher: ScanMatcher | None = None
+        self.closer: LoopCloser | None = None              # 루프 클로저 (키프레임 + 포즈 그래프)
         self.traj: dict[str, list[np.ndarray]] = {k: [] for k in self.poses_used}
         self.pose: dict[str, np.ndarray] = {}
         # 주행 거리별 위치 오차: {"odom": [(거리 m, 오차 m, 방향 오차 도)], "slam": [...]}
@@ -61,6 +65,11 @@ class MappingSession:
         self.pose = {"gt": s.gt, "odom": s.odom}
         if self.matcher is not None:
             self.pose["slam"] = self.matcher.update(s)
+            if self.closer is not None:
+                self.closer.step(s)
+                if self.closer.just_closed:
+                    self._rebuild_slam_map()
+                    self.pose["slam"] = self.matcher.pose.copy()
         for k, g in self.maps.items():
             p = self.pose[k]
             g.integrate(s, p)
@@ -79,6 +88,19 @@ class MappingSession:
         self.maps = {k: OccupancyGrid(origin, size, self.cell) for k in self.poses_used}
         if "slam" in self.poses_used:
             self.matcher = ScanMatcher(origin, size)
+            if self.use_loop:
+                self.closer = LoopCloser(self.matcher, self.loop_params)
+
+    def _rebuild_slam_map(self) -> None:
+        """루프 클로저로 키프레임 위치가 바뀌면 스캔 정합 점유 격자와 궤적을 보정된 위치로 다시 만든다."""
+        old = self.maps["slam"]
+        g = OccupancyGrid(old.origin, (old.w * old.cell, old.h * old.cell), old.cell)
+        kfs = self.closer.kfs
+        stride = max(1, len(kfs) // 250)         # 키프레임이 많아져도 재구성 시간(실시간 주행 멈칫)을 약 0.5초 안으로
+        for k in kfs[::stride] + ([kfs[-1]] if (len(kfs) - 1) % stride else []):
+            g.integrate(k.scan, k.pose)
+        self.maps["slam"] = g
+        self.traj["slam"] = [k.pose.copy() for k in self.closer.kfs]
 
     # ── 결과 ──
     def scores(self) -> dict[str, MapScore]:
@@ -91,6 +113,13 @@ class MappingSession:
         e = np.array([x[1] for x in self.err.get(k, [])] or [0.0])
         now = pose_error(self.pose[k], self.last.gt)[0] if self.last is not None and k in self.pose else 0.0
         return now, float(e.mean()), float(e.max())
+
+    def keyframe_error(self) -> tuple[float, float] | None:
+        """키프레임 위치 오차 (평균 m, 최대 m) — 루프 클로저가 과거 위치까지 고친 결과를 평가 (정답은 평가에만 사용)."""
+        if self.closer is None or not self.closer.kfs:
+            return None
+        e = np.array([pose_error(k.pose, k.scan.gt)[0] for k in self.closer.kfs])
+        return float(e.mean()), float(e.max())
 
     def summary(self) -> str:
         lines = [f"스캔 {self.scans}개, 주행 {self.distance:.0f} m"]
@@ -106,6 +135,11 @@ class MappingSession:
         if self.matcher is not None:
             st = self.matcher.stats
             lines.append(f"  스캔 정합: 성공 {st['matched']}, 건너뜀 {st['skipped']}")
+        if self.closer is not None:
+            cs = self.closer.stats
+            ke = self.keyframe_error()
+            lines.append(f"  루프 클로저: 키프레임 {len(self.closer.kfs)}, 시도 {cs['tries']}, 성공 {cs['accepted']}, 실패 {cs['rejected']}"
+                         + (f", 키프레임 오차 평균 {ke[0]:.2f} m / 최대 {ke[1]:.2f} m" if ke else ""))
         for k, sc in self.scores().items():
             lines.append(f"  지도[{k:4}] {sc}")
         return "\n".join(lines)

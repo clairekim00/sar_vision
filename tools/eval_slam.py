@@ -20,12 +20,15 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from src.autonomy.mapping import MappingSession          # noqa: E402
+from src.autonomy.loop import LoopParams                 # noqa: E402
+from src.autonomy.slam import relative                  # noqa: E402
 from src.autonomy.sensors import GtGrid, Scan, read_recording   # noqa: E402
 from src.config import AUTONOMY_DIR                       # noqa: E402
 
 
-def replay(path: Path) -> dict | None:
-    s = MappingSession(cell=0.5)
+def replay(path: Path, loop: bool = True) -> dict | None:
+    # --no-loop: 키프레임은 만들지만 루프 감지만 끔 (키프레임 오차를 같은 조건으로 비교하기 위해)
+    s = MappingSession(cell=0.5, loop=True, loop_params=None if loop else LoopParams(min_score=9.0))
     first_offset = None
     for item in read_recording(path):
         if isinstance(item, GtGrid):
@@ -45,6 +48,19 @@ def replay(path: Path) -> dict | None:
         out["slam"]["occ_precision"] = round(sc.occ_precision, 3)
         out["slam"]["occ_recall"] = round(sc.occ_recall, 3)
     out["matched"], out["skipped"] = s.matcher.stats["matched"], s.matcher.stats["skipped"]
+    ke = s.keyframe_error()
+    if ke:
+        out["kf_mean"], out["kf_max"] = round(ke[0], 2), round(ke[1], 2)
+    if s.closer is not None:
+        out["loops"] = len(s.closer.loops)
+        out["loop_tries"] = s.closer.stats["tries"]
+        errs = []                                    # 루프 엣지가 실제로 맞았는지 (정답과 비교, 최적화 전 측정값)
+        for e in s.closer.edges:
+            if e.loop:
+                gt_rel = relative(s.closer.kfs[e.i].scan.gt, s.closer.kfs[e.j].scan.gt)
+                d = e.z - gt_rel
+                errs.append(round(float(np.hypot(d[0], d[1])), 2))
+        out["loop_edge_err"] = errs
     return out
 
 
@@ -53,6 +69,7 @@ def main() -> None:
     ap.add_argument("files", nargs="*", type=Path, help="녹화 파일 (기본: logs/autonomy/run_*.sarlog 전부)")
     ap.add_argument("--min-scans", type=int, default=500, help="이보다 짧은 녹화는 건너뜀 (기본 500)")
     ap.add_argument("--max-start-offset", type=float, default=0.5, help="시작 위치 어긋남 허용 m (기본 0.5)")
+    ap.add_argument("--no-loop", action="store_true", help="루프 클로저 끄기 (비교 기준)")
     ap.add_argument("--json", type=Path, help="결과를 JSON으로 저장")
     args = ap.parse_args()
 
@@ -60,7 +77,7 @@ def main() -> None:
     rows = []
     for f in files:
         t0 = time.perf_counter()
-        r = replay(f)
+        r = replay(f, loop=not args.no_loop)
         if r is None or r["scans"] < args.min_scans:
             print(f"건너뜀 {f.name} ({0 if r is None else r['scans']} 스캔)", flush=True)
             continue
@@ -73,6 +90,9 @@ def main() -> None:
               f"odom 평균 {r['odom']['mean']:5.2f} 최대 {r['odom']['max']:5.2f} | "
               f"slam 평균 {r['slam']['mean']:5.2f} 최대 {r['slam']['max']:5.2f} 마지막 {r['slam']['final']:5.2f}"
               f"  정밀도 {r['slam'].get('occ_precision', 0):.1%}  ({r['seconds']}초)", flush=True)
+        if "kf_mean" in r:
+            print(f"    키프레임 오차 평균 {r['kf_mean']:.2f} 최대 {r['kf_max']:.2f}"
+                  + (f" | 루프 {r['loops']}개 (시도 {r['loop_tries']}), 루프 엣지 실제 오차 {r['loop_edge_err']}" if "loops" in r else ""), flush=True)
 
     if not rows:
         raise SystemExit("평가할 녹화가 없습니다")
@@ -80,6 +100,10 @@ def main() -> None:
     mx = np.mean([r["slam"]["max"] for r in rows])
     fin = np.mean([r["slam"]["final"] for r in rows])
     worst = max(r["slam"]["max"] for r in rows)
+    if all("kf_mean" in r for r in rows):
+        print(f"\n키프레임 위치 오차 (루프 {'끔' if args.no_loop else '켬'}): 평균 {np.mean([r['kf_mean'] for r in rows]):.2f} m / "
+              f"최대 평균 {np.mean([r['kf_max'] for r in rows]):.2f} m / 가장 나쁜 최대 {max(r['kf_max'] for r in rows):.2f} m / "
+              f"장애물 정밀도 평균 {np.mean([r['slam'].get('occ_precision', 0) for r in rows]):.1%}")
     print(f"\n녹화 {len(rows)}개 평균: slam 위치 오차 평균 {mean:.2f} m / 최대 평균 {mx:.2f} m / 마지막 평균 {fin:.2f} m "
           f"(가장 나쁜 최대 {worst:.2f} m)")
     if args.json:
