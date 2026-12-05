@@ -49,7 +49,8 @@ class ScanMatcher:
     def __init__(self, origin, size_m, res: float = 0.1, window: float = 32.0, sigma: float = 0.15,
                  max_range: float = 25.0, beam_step: int = 2, min_points: int = 300,
                  search_xy: float = 0.4, search_th: float = np.radians(4.0), odom_weight: float = 0.02,
-                 min_score: float = 0.25, min_gain: float = 0.01):
+                 min_score: float = 0.25, min_gain: float = 0.01,
+                 degen_delta: float = 0.0, degen_spread: float = 0.08):
         self.origin = np.asarray(origin, float)
         self.res = res
         self.w = int(np.ceil(size_m[0] / res))
@@ -59,6 +60,9 @@ class ScanMatcher:
         self.min_points, self.search_xy, self.search_th = min_points, search_xy, search_th
         self.odom_weight, self.min_score = odom_weight, min_score
         self.min_gain = min_gain            # 예측 위치보다 점수가 이만큼 이상 좋아야 보정 (특징 적은 곳에서 조금씩 흘러가지 않게)
+        self.degen_delta = degen_delta      # > 0이면 평평한 방향 보정을 막음 (0 = 끔)
+        self.degen_spread = degen_spread
+        self.start_pose: np.ndarray | None = None   # 지도 기준 시작 위치 (None = 첫 주행 기록 위치). 시뮬에서 세계 좌표와 맞추려고 쓰며 정합에는 쓰지 않음
         self.pose: np.ndarray | None = None
         self._odom_prev: np.ndarray | None = None
         self._field: np.ndarray | None = None
@@ -104,10 +108,11 @@ class ScanMatcher:
         v = np.where(ok, self._field[np.clip(iy, 0, fh - 1), np.clip(ix, 0, fw - 1)], 0.0)
         return v.mean(axis=-1)
 
-    def _search(self, pts: np.ndarray, pred: np.ndarray, rxy: float, sxy: float, rth: float, sth: float):
+    def _search(self, pts: np.ndarray, pred: np.ndarray, rxy: float, sxy: float, rth: float, sth: float,
+                with_surface: bool = False):
         offs = np.arange(-rxy, rxy + 1e-9, sxy)
         ths = np.arange(-rth, rth + 1e-12, sth)
-        best, best_pose = -1.0, pred
+        best, best_pose, surf = -1.0, pred, None
         for dth in ths:
             th = pred[2] + dth
             c, s = np.cos(th), np.sin(th)
@@ -115,17 +120,29 @@ class ScanMatcher:
             base = rot + pred[:2]
             DX, DY = np.meshgrid(offs, offs, indexing="ij")
             cand = base[None, None] + np.stack([DX, DY], axis=-1)[:, :, None, :]   # (k, k, N, 2)
-            sc = self._score(cand)
-            sc = sc - self.odom_weight * ((DX ** 2 + DY ** 2) / 0.1 + (dth / np.radians(2)) ** 2)  # 예측에서 멀수록 조금 감점
+            raw = self._score(cand)
+            sc = raw - self.odom_weight * ((DX ** 2 + DY ** 2) / 0.1 + (dth / np.radians(2)) ** 2)  # 예측에서 멀수록 조금 감점
             i, j = np.unravel_index(np.argmax(sc), sc.shape)
             if sc[i, j] > best:
-                best, best_pose = float(sc[i, j]), np.array([pred[0] + offs[i], pred[1] + offs[j], wrap(th)])
-        return best, best_pose
+                best, best_pose, surf = float(sc[i, j]), np.array([pred[0] + offs[i], pred[1] + offs[j], wrap(th)]), raw
+        return (best, best_pose, (offs, surf)) if with_surface else (best, best_pose)
+
+    def _weak_axis(self, offs: np.ndarray, surf: np.ndarray) -> np.ndarray | None:
+        """최적점 근처(점수 차 ≤ degen_delta)에서 위치가 퍼진 방향 = 점수가 평평한 방향 (복도·벽을 따라 달릴 때).
+        퍼짐이 degen_spread m 이상이면 그 방향의 단위벡터, 아니면 None."""
+        mask = surf >= surf.max() - self.degen_delta
+        if mask.sum() < 3:
+            return None
+        ii, jj = np.nonzero(mask)
+        pts = np.stack([offs[ii], offs[jj]], axis=1)
+        pts = pts - pts.mean(axis=0)
+        w, v = np.linalg.eigh(pts.T @ pts / len(pts))
+        return v[:, 1] if np.sqrt(w[1]) >= self.degen_spread else None
 
     # ── 한 스캔 처리 ──
     def update(self, s: Scan) -> np.ndarray:
         if self.pose is None:                    # 시작 위치는 주행 기록과 같음 (지도 원점을 정하는 기준)
-            self.pose = s.odom.copy()
+            self.pose = (s.odom if self.start_pose is None else self.start_pose).copy()
         else:
             self.pose = compose(self.pose, relative(self._odom_prev, s.odom))
         self._odom_prev = s.odom.copy()
@@ -138,8 +155,14 @@ class ScanMatcher:
             pred = self.pose
             c, si = np.cos(pred[2]), np.sin(pred[2])
             pred_score = float(self._score((pts @ np.array([[c, si], [-si, c]]) + pred[:2])[None])[0])
-            sc, p1 = self._search(pts, pred, self.search_xy, 0.1, self.search_th, np.radians(1.0))
+            sc, p1, (offs, surf) = self._search(pts, pred, self.search_xy, 0.1, self.search_th, np.radians(1.0), with_surface=True)
             sc, p2 = self._search(pts, p1, 0.1, 0.025, np.radians(1.0), np.radians(0.25))
+            if self.degen_delta > 0:
+                u = self._weak_axis(offs, surf)
+                if u is not None:                           # 평평한 방향으로는 예측(주행 기록)을 믿고, 확실한 방향만 보정
+                    d = p2[:2] - pred[:2]
+                    p2 = np.array([*(pred[:2] + d - float(d @ u) * u), p2[2]])
+                    self.stats["degenerate"] = self.stats.get("degenerate", 0) + 1
             if sc >= self.min_score and sc >= pred_score + self.min_gain:
                 self.last = MatchInfo(True, sc, pred_score, relative(pred, p2))
                 self.pose = p2

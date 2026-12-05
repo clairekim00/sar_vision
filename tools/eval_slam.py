@@ -26,9 +26,10 @@ from src.autonomy.sensors import GtGrid, Scan, read_recording   # noqa: E402
 from src.config import AUTONOMY_DIR                       # noqa: E402
 
 
-def replay(path: Path, loop: bool = True) -> dict | None:
+def replay(path: Path, loop: bool = True, matcher_kwargs: dict | None = None) -> dict | None:
     # --no-loop: 키프레임은 만들지만 루프 감지만 끔 (키프레임 오차를 같은 조건으로 비교하기 위해)
-    s = MappingSession(cell=0.5, loop=True, loop_params=None if loop else LoopParams(min_score=9.0))
+    s = MappingSession(cell=0.5, loop=True, loop_params=None if loop else LoopParams(min_score=9.0),
+                       matcher_kwargs=matcher_kwargs)
     first_offset = None
     for item in read_recording(path):
         if isinstance(item, GtGrid):
@@ -68,16 +69,20 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="*", type=Path, help="녹화 파일 (기본: logs/autonomy/run_*.sarlog 전부)")
     ap.add_argument("--min-scans", type=int, default=500, help="이보다 짧은 녹화는 건너뜀 (기본 500)")
-    ap.add_argument("--max-start-offset", type=float, default=0.5, help="시작 위치 어긋남 허용 m (기본 0.5)")
+    ap.add_argument("--max-start-offset", type=float, default=float("inf"), help="시작 때 주행 기록과 정답이 이보다 어긋난 녹화는 건너뜀 (기본: 안 건너뜀 — 지도 기준을 첫 정답 위치에 맞춤)")
     ap.add_argument("--no-loop", action="store_true", help="루프 클로저 끄기 (비교 기준)")
+    ap.add_argument("--matcher", default="", help="스캔 정합 파라미터 덮어쓰기, 예: search_xy=0.15,min_gain=0.02")
     ap.add_argument("--json", type=Path, help="결과를 JSON으로 저장")
     args = ap.parse_args()
 
+    kw = {k: float(v) for k, v in (a.split('=') for a in args.matcher.split(',') if a)}
+    if 'search_th_deg' in kw:
+        kw['search_th'] = np.radians(kw.pop('search_th_deg'))
     files = args.files or sorted(AUTONOMY_DIR.glob("run_*.sarlog"))
     rows = []
     for f in files:
         t0 = time.perf_counter()
-        r = replay(f, loop=not args.no_loop)
+        r = replay(f, loop=not args.no_loop, matcher_kwargs=kw)
         if r is None or r["scans"] < args.min_scans:
             print(f"건너뜀 {f.name} ({0 if r is None else r['scans']} 스캔)", flush=True)
             continue
