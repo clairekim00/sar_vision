@@ -23,13 +23,13 @@ GPU(CUDA)가 있으면 자동으로 사용하고, 없으면 CPU로 동작합니�
 Unity Hub와 에디터는 **Windows**에 설치합니다 (unity.com에서 Unity Hub 다운로드 → Unity 6 LTS 설치).
 Unity와 Python은 TCP로 통신하며, Unity가 `localhost`로 WSL의 Python에 접속합니다.
 
-Unity 프로젝트는 이 저장소의 [`unity/`](unity/) 폴더입니다. Python은 WSL에서, Unity는 Windows에서 빨라야 하므로
+Unity 프로젝트는 이 저장소의 [`unity_sim/`](unity_sim/) 폴더입니다. Python은 WSL에서, Unity는 Windows에서 빨라야 하므로
 **같은 저장소를 두 곳에 받아 필요한 부분만 체크아웃**합니다 (sparse checkout).
 
 | 위치 | 체크아웃 | 용도 |
 |---|---|---|
-| WSL `~/sar_vision` | `unity/` 제외 전부 | Python 실행·학습 |
-| Windows `C:\sar_vision` (WSL에서 `/mnt/c/sar_vision`) | `unity/` + 루트 파일 | Unity Hub에서 `C:\sar_vision\unity`를 프로젝트로 열기 |
+| WSL `~/sar_vision` | `unity_sim/` 제외 전부 | Python 실행·학습 |
+| Windows `C:\sar_vision` (WSL에서 `/mnt/c/sar_vision`) | `unity_sim/` + 루트 파일 | Unity Hub에서 `C:\sar_vision\unity_sim`를 프로젝트로 열기 |
 
 ```bash
 # Windows 쪽 체크아웃 만들기 (WSL에서 실행)
@@ -37,11 +37,11 @@ git clone --no-checkout https://github.com/clairekim00/sar_vision.git /mnt/c/sar
 cd /mnt/c/sar_vision && git sparse-checkout set unity && git checkout main
 
 # WSL 쪽에서 unity/ 빼기
-cd ~/sar_vision && git sparse-checkout set --no-cone '/*' '!/unity/'
+cd ~/sar_vision && git sparse-checkout set --no-cone '/*' '!/unity_sim/'
 ```
 
 두 체크아웃은 같은 GitHub 저장소로 push합니다. 한쪽에서 push했으면 다른 쪽은 `git pull`.
-Unity 위치가 다르면 `SAR_UNITY_DIR` 환경 변수로 지정합니다 (기본 `/mnt/c/sar_vision/unity`).
+Unity 위치가 다르면 `SAR_UNITY_DIR` 환경 변수로 지정합니다 (기본 `/mnt/c/sar_vision/unity_sim`).
 
 ## 실행
 
