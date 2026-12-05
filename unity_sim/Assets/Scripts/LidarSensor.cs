@@ -219,6 +219,25 @@ public class LidarSensor : MonoBehaviour
                       ",\"occ\":\"" + Convert.ToBase64String(_gtGrid) + "\"}";
         _streamer.SendEvent(json);
         Debug.Log($"[SAR] 라이다 정답 격자 전송 ({_gtW}x{_gtH})");
+        SendGtPeople();
+    }
+
+    // 평가 전용: 실제 조난자 위치 (Python은 알고리즘에 쓰지 않고, 탐지 위치 오차를 잴 때만 비교)
+    void SendGtPeople()
+    {
+        var tracker = FindAnyObjectByType<SurvivorTracker>();
+        var people = tracker != null ? tracker.groundTruthPeople : null;
+        if (people == null) return;
+        var sb = new System.Text.StringBuilder("{\"type\":\"gt_people\",\"people\":[");
+        bool first = true;
+        foreach (Transform t in people)
+        {
+            if (!first) sb.Append(',');
+            first = false;
+            sb.Append("{\"name\":\"").Append(t.name).Append("\",\"x\":").Append(F(t.position.x)).Append(",\"y\":").Append(F(t.position.z)).Append('}');
+        }
+        sb.Append("]}");
+        _streamer.SendEvent(sb.ToString());
     }
 
     static string F(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);

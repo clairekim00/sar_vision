@@ -141,6 +141,31 @@ public class FrameStreamer : MonoBehaviour
         fov = _captureCam.fieldOfView,
     };
 
+    // Python이 탐지 박스를 지도 좌표로 바꿀 수 있게, 프레임마다 카메라 자세를 로봇 기준으로 보낸다 (이벤트 JSON, Python은 id로 짝지음).
+    //   t: 라이다 패킷과 같은 시계(Time.time), fov: 세로 시야각(도), w/h: 영상 크기,
+    //   fwd/left: 카메라의 로봇 기준 위치(앞·왼쪽 m), cy: 카메라 월드 높이, ry: 로봇 원점 월드 높이,
+    //   pitch: 아래로 숙인 각(도), yaw: 로봇 정면에서 왼쪽(반시계)으로 돌아간 각(도)
+    void SendFrameMeta(int id, CamPose pose)
+    {
+        if (_robotTf == null) _robotTf = GetComponentInParent<RobotController>()?.transform;
+        if (_robotTf == null) return;
+        Vector3 rel = pose.position - _robotTf.position;
+        Vector3 f = pose.rotation * Vector3.forward;
+        Vector3 rf = _robotTf.forward, rr = _robotTf.right;
+        float fx = Vector3.Dot(f, rf), fy = -Vector3.Dot(f, rr);           // 로봇 기준 앞·왼쪽 성분
+        float yaw = Mathf.Atan2(fy, fx) * Mathf.Rad2Deg;
+        float pitch = -Mathf.Asin(Mathf.Clamp(f.y, -1f, 1f)) * Mathf.Rad2Deg;
+        string json = "{\"type\":\"frame_meta\",\"id\":" + id + ",\"t\":" + Time.time.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture) +
+                      ",\"fov\":" + F(pose.fov) + ",\"w\":" + width + ",\"h\":" + height +
+                      ",\"fwd\":" + F(Vector3.Dot(rel, rf)) + ",\"left\":" + F(-Vector3.Dot(rel, rr)) +
+                      ",\"cy\":" + F(pose.position.y) + ",\"ry\":" + F(_robotTf.position.y) +
+                      ",\"pitch\":" + F(pitch) + ",\"yaw\":" + F(yaw) + "}";
+        SendEvent(json);
+    }
+
+    static string F(float v) => v.ToString("0.###", System.Globalization.CultureInfo.InvariantCulture);
+    Transform _robotTf;
+
     /// <summary>frameId로 촬영 당시 카메라 자세를 찾는다.</summary>
     public bool TryGetPose(int frameId, out CamPose pose) => _poses.TryGetValue(frameId, out pose);
 
@@ -182,6 +207,7 @@ public class FrameStreamer : MonoBehaviour
             _readbackPending = true;
             int id = ++_captureId;
             _poses[id] = _renderedPose;
+            SendFrameMeta(id, _renderedPose);
             _poseOrder.Enqueue(id);
             while (_poseOrder.Count > 300) _poses.Remove(_poseOrder.Dequeue());
             AsyncGPUReadback.Request(_rt, 0, TextureFormat.RGBA32, req => OnReadback(req, id));

@@ -16,7 +16,8 @@ import numpy as np
 from . import viz
 from .grid import OccupancyGrid
 from .metrics import MapScore, coverage, pose_error, score_map
-from .sensors import GtGrid, Scan
+from .sensors import Dets, FrameMeta, GtGrid, GtPeople, Scan
+from .localize import Locator
 from .loop import LoopCloser
 from .slam import ScanMatcher, compose, relative
 
@@ -29,11 +30,13 @@ LABELS = {"gt": "ground truth", "odom": "odometry", "slam": "scan matching"}
 class MappingSession:
     POSES = ("gt", "odom", "slam")
 
-    def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None, matcher_kwargs: dict | None = None):
+    def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None, matcher_kwargs: dict | None = None,
+                 locator_kwargs: dict | None = None):
         self.cell = cell
         self.use_loop = loop and slam
         self.loop_params = loop_params
         self.matcher_kwargs = matcher_kwargs or {}
+        self.locator = Locator(**(locator_kwargs or {}))       # YOLO 박스 → 지도 좌표 조난자 위치 (localize.py)
         self.poses_used = self.POSES if slam else ("gt", "odom")
         self.gt_grid: GtGrid | None = None
         self.maps: dict[str, OccupancyGrid] = {}
@@ -57,6 +60,15 @@ class MappingSession:
             h, w = g.occ.shape
             self._make_maps(tuple(g.origin), (w * g.cell, h * g.cell))
         log.info("정답 격자 수신: %dx%d (%.2f m), 장애물 칸 %d", g.occ.shape[1], g.occ.shape[0], g.cell, int(g.occ.sum()))
+
+    def on_meta(self, m: FrameMeta) -> None:
+        self.locator.on_meta(m)
+
+    def on_dets(self, d: Dets) -> None:
+        self.locator.on_dets(d)
+
+    def on_gt_people(self, g: GtPeople) -> None:
+        self.locator.gt = g
 
     def on_scan(self, s: Scan) -> None:
         if not self.maps:
@@ -87,6 +99,8 @@ class MappingSession:
         for k, lst in self.err.items():
             if not lst or self.distance - lst[-1][0] > 1.0:
                 lst.append((self.distance, *pose_error(self.pose[k], s.gt)))
+        if "slam" in self.pose:
+            self.locator.on_scan(s, self.pose["slam"])
         if self.gt_grid is not None and (not self.timeline or s.t - self.timeline[-1][0] >= 10.0):
             self.timeline.append((s.t, self.distance, coverage(self.maps["gt"], self.gt_grid)))
         self.last = s
@@ -150,6 +164,8 @@ class MappingSession:
                          + (f", 키프레임 오차 평균 {ke[0]:.2f} m / 최대 {ke[1]:.2f} m" if ke else ""))
         for k, sc in self.scores().items():
             lines.append(f"  지도[{k:4}] {sc}")
+        if self.locator.stats["observations"]:
+            lines.append(self.locator.summary())
         return "\n".join(lines)
 
     def render(self) -> np.ndarray:
