@@ -1,0 +1,79 @@
+"""Unity 없이 2D 시뮬레이터(sim2d)에서 여러 시드·설정을 병렬로 돌려 평균과 편차를 낸다 (재현 가능한 평가).
+
+    python tools/eval_sim2d.py                          # 시드 0~7, 설정 3가지 (dwa+루프 클로저 / dwa / pp)
+    python tools/eval_sim2d.py --seeds 0 1 2 --seconds 600 --json out.json
+
+시드는 기둥·잔해 25개의 배치와 움직이는 물체의 위상을 바꾼다 (방 구조는 같음).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tempfile
+import time
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+import numpy as np
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+CONFIGS = {
+    "dwa+loop": dict(local="dwa", loop=True),
+    "dwa": dict(local="dwa", loop=False),
+    "pp": dict(local="pp", loop=False),
+}
+
+
+def job(args):
+    name, seed, seconds = args
+    from src.autonomy import sim2d
+    from src.config import setup_logging
+    setup_logging("WARNING")
+    out = Path(tempfile.gettempdir()) / f"sim2d_{name}_{seed}.png"
+    t0 = time.perf_counter()
+    r = sim2d.run(seconds, seed, out=out, quiet=True, **CONFIGS[name])
+    r["config"], r["wall"] = name, time.perf_counter() - t0
+    return {k: (v if isinstance(v, (int, float, str, bool)) else float(v)) for k, v in r.items()}
+
+
+def ms(vals, fmt="{:.1f}"):
+    v = np.array(vals, float)
+    return "-" if not len(v) else (fmt + " ± " + fmt).format(v.mean(), v.std())
+
+
+def main() -> None:
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--seeds", type=int, nargs="+", default=list(range(8)))
+    ap.add_argument("--seconds", type=float, default=900.0, help="시뮬레이션 시간 제한 (초)")
+    ap.add_argument("--configs", nargs="+", default=list(CONFIGS), choices=list(CONFIGS))
+    ap.add_argument("--workers", type=int, default=12)
+    ap.add_argument("--json", type=Path)
+    args = ap.parse_args()
+
+    jobs = [(c, s, args.seconds) for s in args.seeds for c in args.configs]
+    t0 = time.perf_counter()
+    rows = []
+    with ProcessPoolExecutor(max_workers=args.workers) as ex:
+        for r in ex.map(job, jobs):
+            rows.append(r)
+            print(f"{r['config']:9s} seed {r['seed']}: {'완료' if r['finished'] else '시간 끝'} {r['t']:.0f}초 탐색률 {r['cov']:.1%} "
+                  f"부딪힘 {r.get('bumps', '-')} 위치 오차 {r['slam_err']:.2f} m ({r['wall']:.0f}초)", flush=True)
+
+    print(f"\n시드 {len(args.seeds)}개 × 설정 {len(args.configs)}개, 시간 제한 {args.seconds:.0f}초 (평균 ± 표준편차), 전체 {time.perf_counter() - t0:.0f}초")
+    print("| 설정 | 완료한 시드 | 완료 시간(초, 완료한 것만) | 탐색률 | 위치 오차 평균(m) | 부딪힘 | 목표 포기 | 물체 접촉 |")
+    print("|---|---|---|---|---|---|---|---|")
+    for c in args.configs:
+        rs = [r for r in rows if r["config"] == c]
+        done = [r for r in rs if r["finished"]]
+        print(f"| {c} | {len(done)}/{len(rs)} | {ms([r['t'] for r in done], '{:.0f}')} | {ms([100 * r['cov'] for r in rs])}% | "
+              f"{ms([r['slam_err'] for r in rs], '{:.2f}')} | {ms([r.get('bumps', 0) for r in rs])} | {ms([r.get('blacklisted', 0) for r in rs])} | "
+              f"{ms([r.get('contacts', 0) for r in rs])} |")
+    if args.json:
+        args.json.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
+
+
+if __name__ == "__main__":
+    main()
