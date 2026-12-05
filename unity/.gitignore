@@ -30,10 +30,9 @@
 crashlytics-build.properties
 
 # 메뉴 SAR > Build Disaster City 로 다시 만들 수 있는 생성물 (용량이 커서 제외)
+# (SARCity.unity 씬은 12MB지만 git에 포함 — 생성 에셋과 함께 쓰이므로 주의)
 /Assets/SARGenerated/
 /Assets/SARGenerated.meta
-/Assets/Scenes/SARCity.unity
-/Assets/Scenes/SARCity.unity.meta
 /Assets/Materials/
 /Assets/Materials.meta
 /Assets/People/
