@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "deny": [
+      "Read(./logs/**)",
+      "Read(./runs/**)",
+      "Read(./captures/**)",
+      "Read(./data/**)",
+      "Read(./models/**)",
+      "Read(./.venv/**)"
+    ]
+  }
+}

@@ -29,3 +29,6 @@ datasets/
 # 에디터
 .vscode/
 .idea/
+
+# 백그라운드 작업 결과 (tools/bg.sh)
+.bg/
