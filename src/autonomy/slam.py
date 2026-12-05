@@ -160,5 +160,18 @@ class ScanMatcher:
         p = p[ok]
         before = int((self.hits[p[:, 1], p[:, 0]] == 0).sum())
         np.add.at(self.hits, (p[:, 1], p[:, 0]), 1)       # uint8: 255를 넘기 전에 아래에서 포화
-        np.minimum(self.hits, 200, out=self.hits)
+        self.hits[p[:, 1], p[:, 0]] = np.minimum(self.hits[p[:, 1], p[:, 0]], 200)   # 건드린 칸만 (전체 격자를 매번 훑지 않음)
         self.n_points += before
+
+    def rebuild(self, groups) -> None:
+        """(끝점, 위치) 목록으로 장애물 점 지도를 처음부터 다시 쌓는다 (루프 클로저 뒤). 스캔마다 쌓는 것과 결과가 같고 훨씬 빠름."""
+        flat = []
+        for pts, pose in groups:
+            c, s = np.cos(pose[2]), np.sin(pose[2])
+            p = np.floor(self._px(pts @ np.array([[c, s], [-s, c]]) + pose[:2])).astype(np.int64)
+            ok = (p[:, 0] >= 0) & (p[:, 0] < self.w) & (p[:, 1] >= 0) & (p[:, 1] < self.h)
+            flat.append(p[ok, 1] * self.w + p[ok, 0])
+        counts = np.bincount(np.concatenate(flat), minlength=self.w * self.h) if flat else np.zeros(self.w * self.h, int)
+        self.hits = np.minimum(counts, 200).astype(np.uint8).reshape(self.h, self.w)
+        self.n_points = int((self.hits > 0).sum())
+        self._field = None
