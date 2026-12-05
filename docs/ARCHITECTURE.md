@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph Unity["Unity (Windows) — unity/ (C:\sar_vision\unity)"]
+    subgraph Unity["Unity (Windows) — unity_sim/ (C:\sar_vision\unity_sim)"]
         Cam["로봇 카메라"]
         Lidar["LidarSensor.cs<br/>360빔 10 Hz · 주행 기록(노이즈)"]
         Robot["RobotController.cs<br/>차체 · 범퍼 비상 정지"]
