@@ -18,7 +18,7 @@ from .grid import OccupancyGrid
 from .metrics import MapScore, coverage, pose_error, score_map
 from .sensors import GtGrid, Scan
 from .loop import LoopCloser
-from .slam import ScanMatcher
+from .slam import ScanMatcher, compose, relative
 
 log = logging.getLogger("sar_vision.autonomy")
 
@@ -29,10 +29,11 @@ LABELS = {"gt": "ground truth", "odom": "odometry", "slam": "scan matching"}
 class MappingSession:
     POSES = ("gt", "odom", "slam")
 
-    def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None):
+    def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None, matcher_kwargs: dict | None = None):
         self.cell = cell
         self.use_loop = loop and slam
         self.loop_params = loop_params
+        self.matcher_kwargs = matcher_kwargs or {}
         self.poses_used = self.POSES if slam else ("gt", "odom")
         self.gt_grid: GtGrid | None = None
         self.maps: dict[str, OccupancyGrid] = {}
@@ -45,6 +46,7 @@ class MappingSession:
         self.distance = 0.0
         self.last: Scan | None = None
         self.scans = 0
+        self.origin: tuple[np.ndarray, np.ndarray] | None = None   # (첫 스캔의 정답 위치, 주행 기록 위치)
         self.overlay = None                                     # 경계 탐색 운전자 (explore.Explorer) — 스캔 정합 지도에 계획·트랙을 그림
         self.timeline: list[tuple[float, float, float]] = []   # (Unity 시각 s, 주행 m, 탐색률) 10초마다
 
@@ -62,7 +64,13 @@ class MappingSession:
             self._make_maps((x0, y0), (x1 - x0, y1 - y0))
         if self.last is not None:
             self.distance += float(np.hypot(*(s.gt[:2] - self.last.gt[:2])))
-        self.pose = {"gt": s.gt, "odom": s.odom}
+        if self.origin is None:
+            # Python이 Play보다 늦게 붙으면 첫 주행 기록 위치가 실제 위치와 달라서(방향 10°만 틀려도 30 m에서 5 m) 지도가 세계 좌표와 어긋남.
+            # 지도 기준을 첫 스캔의 실제 위치로 둔다 (정합 알고리즘은 정답을 쓰지 않고, 좌표계만 세계에 맞춘다)
+            self.origin = (s.gt.copy(), s.odom.copy())
+            if self.matcher is not None:
+                self.matcher.start_pose = s.gt.copy()
+        self.pose = {"gt": s.gt, "odom": compose(self.origin[0], relative(self.origin[1], s.odom))}
         if self.matcher is not None:
             self.pose["slam"] = self.matcher.update(s)
             if self.closer is not None:
@@ -87,7 +95,7 @@ class MappingSession:
     def _make_maps(self, origin, size) -> None:
         self.maps = {k: OccupancyGrid(origin, size, self.cell) for k in self.poses_used}
         if "slam" in self.poses_used:
-            self.matcher = ScanMatcher(origin, size)
+            self.matcher = ScanMatcher(origin, size, **self.matcher_kwargs)
             if self.use_loop:
                 self.closer = LoopCloser(self.matcher, self.loop_params)
 
