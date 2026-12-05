@@ -217,10 +217,10 @@ class Sim2D:
 
 
 def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", agents: bool = True,
-        quiet: bool = False) -> dict:
+        quiet: bool = False, loop: bool = True) -> dict:
     world = make_world(seed=seed)
     sim = Sim2D(world, seed=seed + 1, agents=make_agents() if agents else None)
-    sess = MappingSession(cell=0.5)
+    sess = MappingSession(cell=0.5, loop=loop)
     sess.on_gt_grid(world)
     sent: list[dict] = []
     ex = Explorer(lambda m: sent.append(m) or True, local=local)
