@@ -19,7 +19,7 @@ from .explore import Explorer
 from .mapping import MappingSession
 from collections import deque
 
-from .sensors import KIND_DETS, KIND_EVENT, KIND_SCAN, Dets, FrameMeta, GtGrid, GtPeople, Recorder, Scan
+from .sensors import KIND_DETS, KIND_EVENT, KIND_SCAN, DepthFrame, Dets, FrameMeta, GtGrid, GtLow, GtPeople, Recorder, Scan
 
 log = logging.getLogger("sar_vision.autonomy")
 
@@ -93,6 +93,10 @@ class AutonomyNode:
                         self.session.on_gt_people(GtPeople.from_event(ev))
                     elif ev.get("type") == "frame_meta":
                         self.session.on_meta(FrameMeta.from_event(ev))
+                    elif ev.get("type") == "gt_low":
+                        self.session.on_gt_low(GtLow.from_event(ev))
+                    elif ev.get("type") == "depth":
+                        self.session.on_depth(DepthFrame.from_event(ev))     # 같은 seq 스캔 바로 뒤에 옴
                 elif kind == KIND_SCAN:
                     scan = Scan.parse(body)
                     self.session.on_scan(scan)              # 지도는 모든 스캔으로
@@ -106,7 +110,8 @@ class AutonomyNode:
                     self.recorder.write(KIND_DETS, d.to_json())
             # 운전은 가장 최근 스캔 한 번만 (밀린 스캔마다 명령을 보내면 지난 상황으로 운전함)
             if latest is not None and self.explorer is not None and "slam" in self.session.maps:
-                self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t)
+                self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
+                                   low_pts=self.session.low_points())
                 self.session.overlay = self.explorer
             now = time.monotonic()
             if self.session.scans and now - t_png >= self.png_every:

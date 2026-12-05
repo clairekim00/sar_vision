@@ -54,6 +54,7 @@ class FrontierPlanner:
         self.blacklist_radius, self.blacklist_sec = blacklist_radius, blacklist_sec
         self.blacklist: list[tuple[np.ndarray, float]] = []
         self.bumps: list[np.ndarray] = []          # 라이다에 안 보이는데 부딪힌 곳 (낮은 잔해 등)
+        self.low: np.ndarray | None = None         # 깊이 카메라가 본 낮은 장애물 칸 중심 (n, 2) — 매 스캔 새로 받음 (depth.py)
 
     # ── 입력 ──
     def add_blacklist(self, xy: np.ndarray, now: float) -> None:
@@ -69,6 +70,10 @@ class FrontierPlanner:
         obst = (cls == OCC).astype(np.uint8)
         if self.bumps:
             c = grid.to_cell(np.array(self.bumps))
+            ok = grid.in_bounds(c)
+            obst[c[ok, 1], c[ok, 0]] = 1
+        if self.low is not None and len(self.low):
+            c = grid.to_cell(self.low)
             ok = grid.in_bounds(c)
             obst[c[ok, 1], c[ok, 0]] = 1
         # 장애물 칸 중심까지 거리 (m)

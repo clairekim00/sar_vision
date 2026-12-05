@@ -1,0 +1,36 @@
+# SAR Vision
+
+Unity 재난 현장 시뮬레이션 + Python으로 만든 수색·구조 로봇. 사람 탐지(YOLO)와 자율주행(SLAM, 탐색, 경로 계획). 둘은 TCP 5005로 통신한다 (Unity가 WSL의 Python에 접속). 구조는 `docs/ARCHITECTURE.md`.
+
+## 환경
+
+- Windows + WSL2. Python은 WSL의 `.venv`(Python 3.12)에서, Unity는 Windows에서 실행. 코드는 `~/sar_vision`과 `C:\sar_vision` 두 곳에 체크아웃 (`unity_sim/`은 Windows 쪽만).
+- Unity 스크립트는 WSL에서 컴파일·테스트할 수 없다. 고친 뒤 Windows 쪽에 동기화해서 사용자가 확인해야 한다.
+
+## 자주 쓰는 명령
+
+```bash
+source .venv/bin/activate
+python main.py run --drive                  # Unity와 실시간 주행 (센서를 logs/autonomy/*.sarlog로 녹화)
+python main.py map --replay <파일>           # 녹화 재생으로 지도·위치 추정 (Unity 없이)
+python -m src.autonomy.sim2d [--low 40 --depth]   # Unity 없는 2D 닫힌 루프 시뮬레이터
+python tools/eval_sim2d.py --configs low-lidar low-depth clean-depth dwa+loop   # 여러 시드 평가
+```
+
+테스트 폴더는 없다. 변경은 sim2d와 eval 도구의 숫자로 확인한다.
+
+## 코드 위치
+
+- `src/autonomy/`: 자율주행 (slam, loop, explore, planner, dwa, depth, sim2d …). 탐지는 `src/detector.py`, `src/pipeline.py`.
+- `tools/`: 평가 스크립트 (`eval_sim2d.py`, `eval_slam.py`, `eval_locate.py`).
+- `unity_sim/Assets/Scripts/`: Unity 센서·로봇 (C#).
+- 정답(gt) 격자·위치는 평가에만 쓴다. 자율주행 알고리즘의 입력으로 쓰지 않는다.
+
+## 작업 규칙
+
+- **기록**: 시도·결과(성공·실패 모두)는 짧게 `WORKLOG.md`(자율주행)에 쓴다. 탐지·오탐 기록은 `WORKLOG_DETECTION.md`. 지난 날짜는 `docs/worklog/`로 옮긴다. 큰 파일이니 통째로 읽지 말고 필요한 날짜 섹션만 읽는다.
+- **수치 주장**: 숫자와 로그로 확인한 것만 적는다. "탐색 완료"는 탐색률과 같이 본다 (일찍 끝낸 실행이 있다).
+- **PR**: 단계마다 만들지 않고, 하루 작업이 끝날 때 하나만 연다.
+- **커밋·PR 문구**: 커밋 끝에 `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`, PR 본문 끝에 `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- 긴 평가·시뮬레이션 출력은 파일로 저장하고 `tail`/`grep`으로 필요한 줄만 읽는다.
+- 응답은 한국어.

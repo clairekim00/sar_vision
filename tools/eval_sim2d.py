@@ -2,6 +2,7 @@
 
     python tools/eval_sim2d.py                          # 시드 0~7, 설정 3가지 (dwa+루프 클로저 / dwa / pp)
     python tools/eval_sim2d.py --seeds 0 1 2 --seconds 600 --json out.json
+    python tools/eval_sim2d.py --configs low-lidar low-depth clean-depth dwa+loop   # 낮은 잔해: 라이다만 vs 깊이 카메라
 
 시드는 기둥·잔해 25개의 배치와 움직이는 물체의 위상을 바꾼다 (방 구조는 같음).
 """
@@ -24,6 +25,10 @@ CONFIGS = {
     "dwa+loop": dict(local="dwa", loop=True),
     "dwa": dict(local="dwa", loop=False),
     "pp": dict(local="pp", loop=False),
+    # 낮은 잔해 40개(차체를 막는 것 27개, 라이다에 안 보임): 라이다만 vs 깊이 카메라 추가. clean-depth = 잔해 없는 세계에서 깊이 카메라가 해치지 않는지
+    "low-lidar": dict(local="dwa", loop=True, low=40, depth=False),
+    "low-depth": dict(local="dwa", loop=True, low=40, depth=True),
+    "clean-depth": dict(local="dwa", loop=True, low=0, depth=True),
 }
 
 
@@ -41,6 +46,7 @@ def job(args):
 
 def ms(vals, fmt="{:.1f}"):
     v = np.array(vals, float)
+    v = v[~np.isnan(v)]
     return "-" if not len(v) else (fmt + " ± " + fmt).format(v.mean(), v.std())
 
 
@@ -71,6 +77,20 @@ def main() -> None:
         print(f"| {c} | {len(done)}/{len(rs)} | {ms([r['t'] for r in done], '{:.0f}')} | {ms([100 * r['cov'] for r in rs])}% | "
               f"{ms([r['slam_err'] for r in rs], '{:.2f}')} | {ms([r.get('bumps', 0) for r in rs])} | {ms([r.get('blacklisted', 0) for r in rs])} | "
               f"{ms([r.get('contacts', 0) for r in rs])} |")
+    low_rows = [r for r in rows if r["config"].startswith("low-")]
+    if low_rows:
+        print("\n낮은 잔해 (걸림 = 차체가 낮은 잔해에 걸린 횟수, 재현율·정밀도 = 깊이 카메라 낮은 장애물 지도 vs 정답)")
+        print("| 설정 | 걸림 | 걸림이 있었던 시드 | 막힌 이동(스텝) | 완료한 시드 | 완료 시간(초) | 탐색률 | 재현율 | 정밀도 |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for c in args.configs:
+            rs = [r for r in low_rows if r["config"] == c]
+            if not rs:
+                continue
+            done = [r for r in rs if r["finished"]]
+            print(f"| {c} | {ms([r['low_contacts'] for r in rs])} | {sum(r['low_contacts'] > 0 for r in rs)}/{len(rs)} | "
+                  f"{ms([r['collisions'] for r in rs], '{:.0f}')} | {len(done)}/{len(rs)} | {ms([r['t'] for r in done], '{:.0f}')} | "
+                  f"{ms([100 * r['cov'] for r in rs])}% | {ms([100 * r.get('low_recall', float('nan')) for r in rs], '{:.0f}')}% | "
+                  f"{ms([100 * r.get('low_precision', float('nan')) for r in rs], '{:.0f}')}% |")
     if args.json:
         args.json.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
 

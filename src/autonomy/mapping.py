@@ -10,13 +10,15 @@
 from __future__ import annotations
 
 import logging
+from collections import deque
 
 import numpy as np
 
 from . import viz
+from .depth import LowObstacleMap
 from .grid import OccupancyGrid
 from .metrics import MapScore, coverage, pose_error, score_map
-from .sensors import Dets, FrameMeta, GtGrid, GtPeople, Scan
+from .sensors import DepthFrame, Dets, FrameMeta, GtGrid, GtLow, GtPeople, Scan
 from .localize import Locator
 from .loop import LoopCloser
 from .slam import ScanMatcher, compose, relative
@@ -52,6 +54,9 @@ class MappingSession:
         self.origin: tuple[np.ndarray, np.ndarray] | None = None   # (첫 스캔의 정답 위치, 주행 기록 위치)
         self.overlay = None                                     # 경계 탐색 운전자 (explore.Explorer) — 스캔 정합 지도에 계획·트랙을 그림
         self.timeline: list[tuple[float, float, float]] = []   # (Unity 시각 s, 주행 m, 탐색률) 10초마다
+        self.low: LowObstacleMap | None = None                  # 깊이 카메라 낮은 장애물 격자 (첫 깊이 프레임에 만듦, depth.py)
+        self.gt_low: GtLow | None = None
+        self._hist: deque = deque(maxlen=40)                    # (seq, 스캔 정합 위치) — 깊이 프레임을 같은 스캔의 위치에 붙임
 
     # ── 입력 ──
     def on_gt_grid(self, g: GtGrid) -> None:
@@ -69,6 +74,31 @@ class MappingSession:
 
     def on_gt_people(self, g: GtPeople) -> None:
         self.locator.gt = g
+
+    def on_gt_low(self, g: GtLow) -> None:
+        self.gt_low = g
+        log.info("정답 낮은 장애물 격자 수신: 칸 %d", int(g.occ.sum()))
+
+    def on_depth(self, f: DepthFrame) -> None:
+        """깊이 프레임을 같은 seq 스캔의 위치로 낮은 장애물 격자에 쌓는다 (스캔 뒤에 와야 함)."""
+        if not self.maps:
+            return
+        key = "slam" if "slam" in self.pose else "odom"
+        pose = next((p for q, p in reversed(self._hist) if q == f.seq), None)
+        if pose is None:
+            pose = self.pose.get(key)
+        if pose is None:
+            return
+        if self.low is None:
+            g = self.maps[key]
+            self.low = LowObstacleMap(g.origin, (g.w * g.cell, g.h * g.cell))
+        self.low.integrate(f, pose)
+
+    def low_points(self) -> np.ndarray | None:
+        """플래너·DWA에 줄 낮은 장애물 칸 중심 (라이다가 이미 아는 칸 제외). 깊이 카메라가 없으면 None."""
+        if self.low is None:
+            return None
+        return self.low.points(self.maps.get("slam") or self.maps.get("odom"))
 
     def on_scan(self, s: Scan) -> None:
         if not self.maps:
@@ -90,6 +120,7 @@ class MappingSession:
                 if self.closer.just_closed:
                     self._rebuild_slam_map()
                     self.pose["slam"] = self.matcher.pose.copy()
+        self._hist.append((s.seq, self.pose.get("slam", self.pose["odom"]).copy()))
         for k, g in self.maps.items():
             p = self.pose[k]
             g.integrate(s, p)
@@ -166,6 +197,12 @@ class MappingSession:
             lines.append(f"  지도[{k:4}] {sc}")
         if self.locator.stats["observations"]:
             lines.append(self.locator.summary())
+        if self.low is not None:
+            line = f"  낮은 장애물(깊이 카메라): 프레임 {self.low.stats.frames}, 표시 칸 {int(self.low.mask().sum())}"
+            if self.gt_low is not None:
+                sc = self.low.score(self.gt_low, self.gt_grid)
+                line += f", 정답 대비 재현율 {sc['recall']:.0%} 정밀도 {sc['precision']:.0%}"
+            lines.append(line)
         return "\n".join(lines)
 
     def render(self) -> np.ndarray:
@@ -184,7 +221,8 @@ class MappingSession:
             if sc:
                 title += f" | known {sc.known_m2:,.0f} m2  occ P {sc.occ_precision:.0%} R {sc.occ_recall:.0%}  free {sc.free_accuracy:.0%}"
             imgs.append(viz.render(g, self.gt_grid, self.traj["gt"], self.traj[k] if k != "gt" else None, last, title=title,
-                                   plan=self.overlay if k == "slam" else None))
+                                   plan=self.overlay if k == "slam" else None,
+                                   low=self.low_points() if k == "slam" else None, low_cell=self.low.cell if self.low else 0.25))
         if not imgs:
             return np.zeros((10, 10, 3), np.uint8)
         h = max(i.shape[0] for i in imgs)

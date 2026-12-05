@@ -10,6 +10,7 @@
     - 목표에 goal_timeout초 안에 못 가면 블랙리스트
     - 진척 감시: 목표가 있는데 stall_time초 구간 동안 순이동이 stall_dist m 미만이면 (제자리 회전 반복·끼임 등, 목표가 계속 바뀌어
       goal_timeout이 안 걸리는 경우) 지금 목표를 블랙리스트하고 escape_time초 뒤로 빠짐
+    - 깊이 카메라(depth.py)가 있으면 낮은 장애물 칸(low_pts)을 부딪힌 곳(bumps)처럼 플래너·DWA에 장애물로 준다 (부딪히기 전에 피함)
     - 갈 경계가 계속 없으면 탐색 완료 → 정지하고 제어 반납
 정답 위치·지도는 쓰지 않는다.
 """
@@ -106,7 +107,7 @@ class Explorer:
         self.plan = None
         self.follower.set_path([])
 
-    def step(self, grid, pose: np.ndarray, scan, now: float) -> Command:
+    def step(self, grid, pose: np.ndarray, scan, now: float, low_pts: np.ndarray | None = None) -> Command:
         if self.finished:
             self.last_cmd = Command(0.0, 0.0, done=True)
             self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -117,6 +118,10 @@ class Explorer:
             self.tracker.update(scan, pose, grid, now)
             tracks = self.tracker.moving()
         bumps = np.array(self.planner.bumps) if self.planner.bumps else None
+        # 깊이 카메라로 본 낮은 장애물: 전역 계획(비용 지도)과 DWA(차체 충돌 검사) 둘 다에 장애물로 준다
+        self.planner.low = low_pts
+        if low_pts is not None and len(low_pts):
+            bumps = low_pts if bumps is None else np.concatenate([bumps, low_pts])
 
         # 막힘(라이다에 안 보이는 장애물) 감지
         p0, t0 = self._progress

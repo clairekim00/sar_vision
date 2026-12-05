@@ -64,6 +64,21 @@ class GtGrid:
 
 
 @dataclass
+class GtLow:
+    """평가용 정답: 라이다에는 안 보이지만 차체가 걸리는 낮은 장애물(바닥에서 z_block~라이다 높이)이 있는 칸 = 1.
+    GtGrid와 일부러 다른 클래스 (녹화를 읽는 쪽이 정답 라이다 격자와 헷갈려 덮어쓰지 않게)."""
+    origin: np.ndarray
+    cell: float
+    occ: np.ndarray         # (h, w) uint8
+
+    @classmethod
+    def from_event(cls, ev: dict) -> "GtLow":
+        w, h = int(ev["w"]), int(ev["h"])
+        occ = np.frombuffer(base64.b64decode(ev["occ"]), dtype=np.uint8).reshape(h, w).copy()
+        return cls(np.array(ev["min"], dtype=float), float(ev["cell"]), occ)
+
+
+@dataclass
 class FrameMeta:
     """프레임 한 장을 찍은 순간의 카메라 (Unity FrameStreamer.SendFrameMeta). 탐지 박스를 지도 좌표로 바꾸는 데 쓴다."""
     id: int
@@ -94,6 +109,39 @@ class GtPeople:
     def from_event(cls, ev: dict) -> "GtPeople":
         ps = ev.get("people", [])
         return cls([p["name"] for p in ps], np.array([[p["x"], p["y"]] for p in ps], dtype=float).reshape(-1, 2))
+
+
+@dataclass
+class DepthFrame:
+    """앞쪽 깊이 카메라 한 장 (Unity DepthSensor.cs, 이벤트 JSON). 라이다 스캔 직후 같은 seq로 온다.
+
+    depth: (h, w) float32, 광축 방향 거리(z-depth, m), 0 = 반사 없음. 첫 행이 위.
+    카메라 자세는 로봇 기준: 앞 fwd m, 왼쪽 left m, 바닥에서 height m, 아래로 pitch도 숙임. 가로·세로 시야각 hfov·vfov(도).
+    """
+    seq: int
+    t: float
+    hfov: float
+    vfov: float
+    pitch: float
+    fwd: float
+    left: float
+    height: float
+    rmax: float
+    depth: np.ndarray
+
+    @classmethod
+    def from_event(cls, ev: dict) -> "DepthFrame":
+        w, h = int(ev["w"]), int(ev["h"])
+        mm = np.frombuffer(base64.b64decode(ev["d"]), dtype="<u2").reshape(h, w)
+        return cls(int(ev["seq"]), float(ev["t"]), float(ev["hfov"]), float(ev["vfov"]), float(ev["pitch"]), float(ev["fwd"]),
+                   float(ev["left"]), float(ev["height"]), float(ev["rmax"]), mm.astype(np.float32) / 1000.0)
+
+    def to_event(self) -> dict:
+        h, w = self.depth.shape
+        mm = np.clip(np.round(self.depth * 1000.0), 0, 65535).astype("<u2")
+        return {"type": "depth", "seq": self.seq, "t": round(self.t, 3), "w": w, "h": h, "hfov": self.hfov, "vfov": self.vfov,
+                "pitch": self.pitch, "fwd": self.fwd, "left": self.left, "height": self.height, "rmax": self.rmax,
+                "d": base64.b64encode(mm.tobytes()).decode("ascii")}
 
 
 @dataclass
@@ -133,7 +181,7 @@ class Recorder:
         self._f.close()
 
 
-def read_recording(path: Path) -> Iterator[Scan | GtGrid | FrameMeta | GtPeople | Dets]:
+def read_recording(path: Path) -> Iterator[Scan | GtGrid | GtLow | DepthFrame | FrameMeta | GtPeople | Dets]:
     """녹화 파일을 순서대로 읽는다 (Scan · GtGrid · FrameMeta · GtPeople · Dets)."""
     with open(path, "rb") as f:
         while True:
@@ -154,5 +202,9 @@ def read_recording(path: Path) -> Iterator[Scan | GtGrid | FrameMeta | GtPeople 
                     yield GtPeople.from_event(ev)
                 elif ev.get("type") == "frame_meta":
                     yield FrameMeta.from_event(ev)
+                elif ev.get("type") == "depth":
+                    yield DepthFrame.from_event(ev)
+                elif ev.get("type") == "gt_low":
+                    yield GtLow.from_event(ev)
             elif kind == KIND_DETS:
                 yield Dets.from_json(body)
