@@ -46,7 +46,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("files", nargs="+", type=Path)
     ap.add_argument("--locator", default="", help="Locator 파라미터, 예: anchor=center,ground_offset=0.1,min_conf=0.5")
-    ap.add_argument("--min-n", type=int, default=5, help="군집으로 인정할 최소 관측 수")
+    ap.add_argument("--min-n", type=int, default=40, help="군집으로 인정할 최소 관측 수 (약 2초 이상 일관되게 보임)")
     args = ap.parse_args()
     kw = parse_kw(args.locator)
     for f in args.files:

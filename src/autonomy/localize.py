@@ -55,6 +55,10 @@ class Cluster:
     last_t: float = 0.0
     xs: list = field(default_factory=list)
     ys: list = field(default_factory=list)
+    confs: list = field(default_factory=list)
+    rngs: list = field(default_factory=list)
+    ts: list = field(default_factory=list)
+    fids: list = field(default_factory=list)
 
 
 class SurvivorMap:
@@ -64,7 +68,7 @@ class SurvivorMap:
         self.radius = merge_radius
         self.clusters: list[Cluster] = []
 
-    def add(self, x: float, y: float, conf: float, rng: float, t: float) -> None:
+    def add(self, x: float, y: float, conf: float, rng: float, t: float, fid: int = -1) -> None:
         w = conf * conf / max(rng, 2.0) ** 2                      # 가깝고 확실한 관측일수록 무겁게 (먼 곳은 위치 오차가 큼)
         best, bd = None, self.radius
         for c in self.clusters:
@@ -82,23 +86,30 @@ class SurvivorMap:
         best.last_t = t
         best.xs.append(x)
         best.ys.append(y)
+        best.confs.append(conf)
+        best.rngs.append(rng)
+        best.ts.append(t)
+        best.fids.append(fid)
 
-    def confirmed(self, min_n: int = 5) -> list[Cluster]:
+    def confirmed(self, min_n: int = 40) -> list[Cluster]:
         return [c for c in self.clusters if c.n >= min_n]
 
 
 class Locator:
     """프레임 메타·탐지·스캔 정합 위치를 짝지어 SurvivorMap을 채운다 (실시간 노드와 녹화 재생이 같은 코드)."""
 
-    def __init__(self, min_conf: float = 0.35, max_range: float = 25.0, ground_offset: float = 0.0, anchor: str = "bottom"):
+    def __init__(self, min_conf: float = 0.35, max_range: float = 25.0, ground_offset: float = 0.0, anchor: str = "bottom",
+                 border_margin: float = 0.0, min_range: float = 3.0):
         self.min_conf, self.max_range, self.ground_offset, self.anchor = min_conf, max_range, ground_offset, anchor
+        self.border_margin = border_margin     # 박스 아래가 화면 아래 끝에서 이 픽셀 안이면 버림 (가까워서 발이 잘린 박스는 지면 투영이 틀림)
+        self.min_range = min_range             # 이보다 가까운 관측은 버림 (m): 로봇이 3 m 안으로 지나가면 박스가 잘려 지면 투영이 틀어짐 (거짓 군집의 주원인)
         self.map = SurvivorMap()
         self.metas: dict[int, FrameMeta] = {}
         self._meta_order: deque[int] = deque()
         self.dets: dict[int, Dets] = {}
         self.history: deque[tuple[float, np.ndarray]] = deque(maxlen=60)       # (스캔 시각, 스캔 정합 위치)
         self.gt: GtPeople | None = None
-        self.stats = {"frames": 0, "observations": 0, "skipped_horizon": 0, "skipped_far": 0, "dropped": 0}
+        self.stats = {"frames": 0, "observations": 0, "skipped_horizon": 0, "skipped_far": 0, "skipped_border": 0, "skipped_near": 0, "dropped": 0}
 
     def on_meta(self, m: FrameMeta) -> None:
         self.metas[m.id] = m
@@ -148,6 +159,9 @@ class Locator:
         for x1, y1, x2, y2, conf in d.boxes:
             if conf < self.min_conf:
                 continue
+            if self.border_margin > 0 and y2 >= meta.h - self.border_margin:
+                self.stats["skipped_border"] += 1
+                continue
             py = y2 if self.anchor == "bottom" else (y1 + y2) / 2
             g = ground_point(meta, (x1 + x2) / 2, py, self.ground_offset)
             if g is None:
@@ -156,12 +170,15 @@ class Locator:
             if g[2] > self.max_range:
                 self.stats["skipped_far"] += 1
                 continue
+            if g[2] < self.min_range:
+                self.stats["skipped_near"] += 1
+                continue
             m = compose(pose, np.array([g[0], g[1], 0.0]))
-            self.map.add(float(m[0]), float(m[1]), float(conf), g[2], t)
+            self.map.add(float(m[0]), float(m[1]), float(conf), g[2], meta.t, meta.id)
             self.stats["observations"] += 1
 
     # ── 평가 (정답 조난자 위치와 비교) ──
-    def evaluate(self, min_n: int = 5) -> dict | None:
+    def evaluate(self, min_n: int = 40) -> dict | None:
         if self.gt is None or not len(self.gt.xy):
             return None
         cl = self.map.confirmed(min_n)
@@ -178,7 +195,7 @@ class Locator:
                 out["false"] += 1
         return out
 
-    def summary(self, min_n: int = 5) -> str:
+    def summary(self, min_n: int = 40) -> str:
         r = self.evaluate(min_n)
         if r is None:
             return f"  조난자 위치: 관측 {self.stats['observations']}개, 군집 {len(self.map.confirmed(min_n))}개 (정답 위치 없음)"
