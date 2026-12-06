@@ -11,7 +11,7 @@
 
 ```mermaid
 flowchart LR
-    subgraph Unity["Unity (Windows) — unity_sim/ (C:\sar_vision\unity_sim)"]
+    subgraph Unity["Unity (Windows) — sim/ (C:\sar_vision\sim)"]
         Cam["로봇 카메라"]
         Lidar["LidarSensor.cs<br/>360빔 10 Hz · 주행 기록(노이즈)"]
         Depth["DepthSensor.cs<br/>깊이 카메라 48×24 · 라이다 높이 아래 잔해"]
@@ -82,7 +82,7 @@ uint32 seq | float64 t | float32 odom x, y, θ | float32 gt x, y, θ
 | `{"type":"detections", ...}` | 프레임별 탐지 박스 |
 | `{"type":"alert_ack", "survivor_id", "snapshot"}` | 생존자 알림 처리 완료 |
 | `{"type":"cmd_vel", "lin": m/s, "ang": rad/s}` | 속도 명령 (반시계 +). 받으면 Unity 자체 탐색을 멈추고 이 속도로만 움직임. 0.5초 끊기면 정지 |
-| `{"type":"drive", "on": false}` | 제어 반납 → Unity 자체 탐색으로 복귀 |
+| `{"type":"drive", "on": false}` | 제어 반납 → Unity 자체 탐색으로 복귀. Python 노드가 끝날 때만 보냄. 탐색이 끝나도(완료·막힘) 보내지 않고 정지 명령만 보냄 (Unity 자체 탐색은 정답 지도를 써서 결과가 섞이므로) |
 
 **에디터 원격 조작** (`Assets/Scripts/Editor/SarBridge.cs`): `SARBridge/cmd.txt`에 `refresh` / `play` / `stop`을 쓰면
 에디터가 0.5초 안에 실행하고, 상태는 `SARBridge/state.txt`(`compiling` / `playing` / `idle`), Unity 로그는 `SARBridge/console.log`.
@@ -120,9 +120,9 @@ flowchart TD
 | `mapping.py` | 같은 스캔으로 지도 3장(정답 위치 / 주행 기록 / 스캔 정합) — 위치 추정 방법 비교용 | |
 | `tracker.py` | 움직이는 물체 추적 (구조대원·들것·구급차) | 5번 이상 관측, 0.4 m/s 이상 |
 | `planner.py` | 경계 탐색 + 전역 경로 | 차폭 절반 0.5 m 안은 못 지나감, 1.4 m까지 비용. 경계는 한 번도 안 본 칸 옆만 |
-| `dwa.py` | 지역 회피 (Dynamic Window Approach) | 차체 0.72×0.5 m 상자(Unity `BodyHalf`), 2초 앞, 다가오는 물체엔 후진 양보 |
+| `dwa.py` | 지역 회피 (Dynamic Window Approach). 차체 여유는 부호 있는 거리 (점이 상자 안이면 음수 → 이미 닿았을 때 더 파고드는 움직임을 막음) | 차체 0.72×0.5 m 상자(Unity `BodyHalf`), 2초 앞, 다가오는 물체엔 후진 양보 |
 | `control.py` | pure pursuit + 앞 막히면 정지 — 2단계 방식, 비교 기준(`local_planner="pp"`) | |
-| `explore.py` | 위를 묶는 운전자. 목표 관리, 실패 목표 블랙리스트, 감시·탈출 | 진척 감시 30초, 끼임 3초 |
+| `explore.py` | 위를 묶는 운전자. 목표 관리, 실패 목표 블랙리스트, 감시·탈출. 끼임이면 DWA가 잠시 반대로 회전하고 막힌 쪽 차체 모서리를 DWA 장애물로 줌. 끝난 이유를 `end`로 구분 (done = 남은 경계 없음, blocked = 실패로 포기한 경계가 남음) | 진척 감시 30초, 끼임 3초, 같은 자리 끼임 3번/60초면 목표 포기 |
 | `node.py` | 실시간 노드: 센서 큐 → 위 순서, 녹화, `logs/autonomy/live.png` 5초 갱신 | |
 | `metrics.py` · `viz.py` | 지표(장애물 정밀도·재현율, 빈 칸 정확도, 위치 오차, 탐색률), 그림 | |
 
