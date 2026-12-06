@@ -6,7 +6,7 @@ Unity 재난 현장 시뮬레이션의 로봇 카메라(또는 영상 파일·�
 누워 있거나 잔해에 깔린 사람을 잘 잡도록 Unity 합성 데이터로 YOLO를 파인튜닝합니다.
 
 > 결과 요약(포트폴리오용): [reports/PORTFOLIO_SUMMARY.md](reports/PORTFOLIO_SUMMARY.md)
-> 개발 진행 상황은 [PLAN.md](PLAN.md), 시스템 구조(Unity ↔ Python, 자율주행 모듈)는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 정리되어 있습니다.
+> 개발 진행 상황은 [docs/PLAN.md](docs/PLAN.md), 시스템 구조(Unity ↔ Python, 자율주행 모듈)는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 정리되어 있습니다.
 
 ## 설치
 
@@ -111,20 +111,24 @@ python -m src.config   # 현재 설정 확인
 
 ```
 sar_vision/
-├── main.py         # 실행 진입점 (run / data / train / eval)
-├── src/            # 소스 코드
-├── tools/          # 실험·자산 도구 (열화상 비교, 텍스처 다운로드)
-├── models/         # YOLO 가중치 (.pt), 파인튜닝 결과 sar_person.pt
+├── main.py              # 실행 진입점 (run / map / data / train / eval)
+├── src/                 # 소스 코드 (탐지: detector·pipeline, 자율주행: autonomy/)
+├── tools/               # 평가 스크립트 (eval_sim2d·eval_slam·eval_locate), 자산 도구
+├── sim/                 # Unity 프로젝트 (Windows 체크아웃에서 엶)
+├── reports/             # 포트폴리오 요약, 날짜별 보고서·사례, 그림
+├── docs/                # 구조(ARCHITECTURE), 확정 결론(FINDINGS), 계획(PLAN), 지난 작업 기록(worklog/)
+├── WORKLOG.md           # 오늘 작업 기록 (자율주행)
+├── WORKLOG_DETECTION.md # 작업 기록 (탐지·오탐)
+├── models/              # YOLO 가중치 (.pt), 파인튜닝 결과 sar_person.pt
 ├── data/
-│   ├── sim/        # Unity 합성 학습 데이터 (main.py train이 가져옴)
-│   ├── coco128/    # 실사 확인용 (평가 때 자동 다운로드)
-│   ├── images/     # (실제) 학습 이미지
-│   ├── labels/     # YOLO 형식 라벨
-│   └── videos/     # 테스트 영상
-├── runs/           # 학습 결과 그래프·가중치 (ultralytics)
-├── captures/       # 탐지 스냅샷
-├── logs/           # 실행 로그, 탐지 이벤트
-├── PLAN.md         # 개발 계획
+│   ├── sim/             # Unity 합성 학습 데이터 (main.py train이 가져옴)
+│   ├── coco128/         # 실사 확인용 (평가 때 자동 다운로드)
+│   ├── images/          # (실제) 학습 이미지
+│   ├── labels/          # YOLO 형식 라벨
+│   └── videos/          # 테스트 영상
+├── runs/                # 학습 결과 그래프·가중치 (ultralytics)
+├── captures/            # 탐지 스냅샷
+├── logs/                # 실행 로그, 센서 녹화(autonomy/*.sarlog)
 └── requirements.txt
 ```
 
