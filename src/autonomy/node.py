@@ -39,6 +39,16 @@ class AutonomyNode:
         self._dets_in: deque[Dets] = deque(maxlen=200)      # 탐지 스레드(파이프라인)가 넣고 노드 스레드가 꺼냄
         self._stop = threading.Event()
         self._thread = threading.Thread(target=self._loop, daemon=True, name="autonomy")
+        self.errors = 0                                     # 처리 중 예외 수 (노드는 죽지 않고 계속)
+        self._t_err: dict[str, float] = {}                  # 곳별 마지막 예외 로그 시각 (같은 예외로 로그가 넘치지 않게)
+
+    def _error(self, where: str) -> None:
+        """예외를 세고, 곳마다 10초에 한 번만 스택까지 로그 (except 블록 안에서 호출)."""
+        self.errors += 1
+        now = time.monotonic()
+        if now - self._t_err.get(where, -1e9) >= 10.0:
+            self._t_err[where] = now
+            log.exception("자율주행 노드 예외 (%s, 누적 %d번) — 노드는 계속 돎", where, self.errors)
 
     def on_detections(self, frame_id: int, boxes) -> None:
         """파이프라인 스레드에서 호출: 한 프레임의 YOLO 탐지 (boxes: [(x1, y1, x2, y2, conf), ...])."""
@@ -69,61 +79,94 @@ class AutonomyNode:
 
     def _finish(self) -> None:
         if self.session.scans:
-            log.info("지도 결과\n%s", self.session.summary())
-            if self.explorer is not None:
-                log.info("탐색 통계 (%s): %s %s", self.local, self.explorer.stats, getattr(self.explorer.follower, "stats", {}))
-            viz.save(AUTONOMY_DIR / "live.png", self.session.render())
+            try:
+                log.info("지도 결과\n%s", self.session.summary())
+                if self.explorer is not None:
+                    log.info("탐색 통계 (%s): %s %s", self.local, self.explorer.stats, getattr(self.explorer.follower, "stats", {}))
+                viz.save(AUTONOMY_DIR / "live.png", self.session.render())
+            except Exception:
+                self._error("마무리 요약·그림")             # 그래도 녹화는 닫음
         if self.recorder:
             self.recorder.close()
             log.info("센서 녹화 저장: %s (%d개)", self.recorder.path, self.recorder.count)
             self.recorder = None
 
+    def _handle(self, kind: int, body: bytes) -> Scan | None:
+        """센서 패킷·이벤트 하나 처리. 스캔이면 돌려줌."""
+        if kind == KIND_EVENT:
+            ev = json.loads(body.decode("utf-8"))
+            if ev.get("type") == "gt_grid":
+                self._new_run()                 # Unity는 접속할 때마다 정답 격자를 먼저 보냄
+                self.session.on_gt_grid(GtGrid.from_event(ev))
+            elif ev.get("type") == "gt_people":
+                self.session.on_gt_people(GtPeople.from_event(ev))
+            elif ev.get("type") == "frame_meta":
+                self.session.on_meta(FrameMeta.from_event(ev))
+            elif ev.get("type") == "gt_low":
+                self.session.on_gt_low(GtLow.from_event(ev))
+            elif ev.get("type") == "depth":
+                self.session.on_depth(DepthFrame.from_event(ev))     # 같은 seq 스캔 바로 뒤에 옴
+        elif kind == KIND_SCAN:
+            scan = Scan.parse(body)
+            self.session.on_scan(scan)              # 지도는 모든 스캔으로
+            return scan
+        return None
+
     def _loop(self) -> None:
+        # 예외가 나도 스레드가 죽지 않게: 전에는 잘못된 패킷 하나·플래너 예외 하나로 자율주행 스레드가 조용히 끝나고
+        # (데몬 스레드라 로그 파일에도 안 남음) 탐지만 계속 돌았음. 지금은 패킷·운전·그림 단위로 잡고 로그를 남긴다.
         t_png = t_rep = time.monotonic()
         while not self._stop.is_set():
-            items = self.source.poll_sensors(timeout=0.5)
+            try:
+                items = self.source.poll_sensors(timeout=0.5)
+            except Exception:
+                self._error("센서 큐 읽기")
+                time.sleep(0.5)
+                continue
             latest = None
             for kind, body in items:
-                if kind == KIND_EVENT:
-                    ev = json.loads(body.decode("utf-8"))
-                    if ev.get("type") == "gt_grid":
-                        self._new_run()                 # Unity는 접속할 때마다 정답 격자를 먼저 보냄
-                        self.session.on_gt_grid(GtGrid.from_event(ev))
-                    elif ev.get("type") == "gt_people":
-                        self.session.on_gt_people(GtPeople.from_event(ev))
-                    elif ev.get("type") == "frame_meta":
-                        self.session.on_meta(FrameMeta.from_event(ev))
-                    elif ev.get("type") == "gt_low":
-                        self.session.on_gt_low(GtLow.from_event(ev))
-                    elif ev.get("type") == "depth":
-                        self.session.on_depth(DepthFrame.from_event(ev))     # 같은 seq 스캔 바로 뒤에 옴
-                elif kind == KIND_SCAN:
-                    scan = Scan.parse(body)
-                    self.session.on_scan(scan)              # 지도는 모든 스캔으로
-                    latest = scan
                 if self.recorder:
-                    self.recorder.write(kind, body)
+                    try:
+                        self.recorder.write(kind, body)         # 처리 전에 녹화 (처리에 실패한 패킷도 재생으로 재현할 수 있게)
+                    except Exception:
+                        self._error("녹화")
+                try:
+                    scan = self._handle(kind, body)
+                    if scan is not None:
+                        latest = scan
+                except Exception:
+                    self._error(f"패킷 처리 (종류 {kind})")
             while self._dets_in:                                  # 탐지 결과 (프레임 메타와 id로 짝지어 지도 좌표로)
                 d = self._dets_in.popleft()
-                self.session.on_dets(d)
-                if self.recorder:
-                    self.recorder.write(KIND_DETS, d.to_json())
+                try:
+                    self.session.on_dets(d)
+                    if self.recorder:
+                        self.recorder.write(KIND_DETS, d.to_json())
+                except Exception:
+                    self._error("탐지 결과 처리")
             # 운전은 가장 최근 스캔 한 번만 (밀린 스캔마다 명령을 보내면 지난 상황으로 운전함)
             if latest is not None and self.explorer is not None and "slam" in self.session.maps:
-                self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
-                                   low_pts=self.session.low_points())
-                self.session.overlay = self.explorer
+                try:
+                    self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
+                                       low_pts=self.session.low_points())
+                    self.session.overlay = self.explorer
+                except Exception:
+                    self._error("운전")
+                    self.source.send_json({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})   # 운전 계산 실패 → 정지 명령
             now = time.monotonic()
             if self.session.scans and now - t_png >= self.png_every:
                 t_png = now
                 try:
                     viz.save(AUTONOMY_DIR / "live.png", self.session.render())
                 except Exception:                       # 그림 실패로 노드가 죽지 않게
-                    log.exception("지도 그림 저장 실패")
+                    self._error("지도 그림 저장")
             if self.session.scans and now - t_rep >= self.report_every:
                 t_rep = now
-                log.info("자율주행 지도: %s", self.session.summary().replace("\n", " / "))
-                if self.explorer is not None:
-                    tr = self.explorer.tracker
-                    log.info("탐색 통계 (%s): %s %s, 움직이는 물체 %d개", self.local, self.explorer.stats,
-                             getattr(self.explorer.follower, "stats", {}), len(tr.moving()) if tr else 0)
+                try:
+                    log.info("자율주행 지도: %s", self.session.summary().replace("\n", " / "))
+                    if self.explorer is not None:
+                        tr = self.explorer.tracker
+                        log.info("탐색 통계 (%s): %s %s, 움직이는 물체 %d개, 노드 예외 %d번", self.local, self.explorer.stats,
+                                 getattr(self.explorer.follower, "stats", {}), len(tr.moving()) if tr else 0, self.errors)
+                except Exception:
+                    self._error("주기 보고")

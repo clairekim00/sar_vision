@@ -330,7 +330,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
            **ex.stats, **getattr(ex.follower, "stats", {})}
     log.info("2D 시뮬 끝 [%s seed %d]: %.0f초 (실제 %.0f초), %s, 막힌 이동 %d번, 물체 접촉 %d번 (로봇이 다가감 %d), 물체 최소 간격 %.2f m\n%s\n"
              "탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
-             local, seed, sim.t, wall, "탐색 완료" if ex.finished else "시간 끝", sim.collisions, sim.contacts,
+             local, seed, sim.t, wall, ("탐색 완료" if ex.end == "done" else "중단 (막힘)") if ex.finished else "시간 끝",
+             sim.collisions, sim.contacts,
              sim.contacts_moving, sim.min_agent_gap, sess.summary(),
              100 * coverage(sess.maps["gt"], world), 100 * coverage(sess.maps["slam"], world))
     if low:

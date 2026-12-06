@@ -10,8 +10,12 @@
     - 목표에 goal_timeout초 안에 못 가면 블랙리스트
     - 진척 감시: 목표가 있는데 stall_time초 구간 동안 순이동이 stall_dist m 미만이면 (제자리 회전 반복·끼임 등, 목표가 계속 바뀌어
       goal_timeout이 안 걸리는 경우) 지금 목표를 블랙리스트하고 escape_time초 뒤로 빠짐
+    - 끼임(회전 명령에도 방향이 안 바뀜): 뒤로 빠지고, 막힌 회전 쪽 차체 모서리를 잠시 DWA 장애물로 주고, DWA는 잠시 반대로만 돎.
+      같은 자리에서 반복되면 목표 포기 (_on_wedge)
     - 깊이 카메라(depth.py)가 있으면 낮은 장애물 칸(low_pts)을 부딪힌 곳(bumps)처럼 플래너·DWA에 장애물로 준다 (부딪히기 전에 피함)
-    - 갈 경계가 계속 없으면 탐색 완료 → 정지하고 제어 반납
+    - 갈 경계가 계속 없으면 정지 (end = "done": 남은 경계 없음 = 탐색 완료, "blocked": 남은 경계 중 실패로 포기한 것이 있음 = 막힘).
+      끝나도 정지 명령만 보내고 제어는 반납하지 않음 — 반납하면 정답 지도(NavGrid)를 쓰는 Unity 자체 탐색이 이어서 움직여
+      주행 결과가 섞임 (2026-12-06 결정). 반납(drive off)은 노드가 끝날 때(stop)만
 정답 위치·지도는 쓰지 않는다.
 """
 
@@ -47,12 +51,17 @@ class Explorer:
         self._escape_until = -1.0
         self._t_clear = -1e9
         self._wedge = (None, 0.0)
-        self.wedge_time = 3.0                    # 블랙리스트를 마지막으로 비운 시각 (300초에 한 번만)
+        self.wedge_time = 3.0                    # 회전 명령에도 이만큼(초) 방향이 안 바뀌면 끼임
+        self.wedge_mark_sec = 60.0               # 끼임으로 표시한 차체 모서리 점을 DWA에 주는 시간
+        self.wedge_repeat, self.wedge_repeat_sec, self.wedge_repeat_r = 3, 60.0, 1.0   # 같은 자리(r m) 끼임 n번 / s초 → 목표 포기
+        self._wedge_marks: list[tuple[np.ndarray, float]] = []      # (모서리 점, 시각) — DWA 전용, 플래너 지도에는 안 넣음
+        self._wedge_spots: list[tuple[np.ndarray, float]] = []
         self._t_dyn = None
         self.replan_every, self.goal_timeout = replan_every, goal_timeout
         self.stuck_time, self.block_replan = stuck_time, block_replan
         self.plan: Plan | None = None
         self.finished = False
+        self.end: str | None = None             # 끝난 이유: "done" (남은 경계 없음) / "blocked" (남은 경계에 실패로 포기한 것이 있음)
         self.last_cmd = Command(0.0, 0.0)
         self._t_plan = -1e9
         self._t_goal = 0.0
@@ -61,7 +70,7 @@ class Explorer:
         self._no_goal = 0
         self._progress = (None, 0.0)            # (위치, 시각): 전진 명령 중 진척 확인
         self.stats = {"plans": 0, "goals": 0, "reached": 0, "blacklisted": 0, "bumps": 0, "blocked_replans": 0,
-                      "dyn_waits": 0, "stalls": 0, "wedged": 0}
+                      "dyn_waits": 0, "stalls": 0, "wedged": 0, "wedge_giveup": 0, "end_blocked": 0}
 
     def stop(self) -> None:
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -83,8 +92,13 @@ class Explorer:
                 self._no_goal = 0
                 return
             if self._no_goal >= 3 and not self.finished:
+                # 끝내는 동작은 같지만 이유를 구분: 남은 경계가 없음(done) vs 남은 경계 중 실패로 포기한 것이 있음(blocked).
+                # 2026-12-06 sim2d: '완료' 중 탐색률 50%·85%가 실은 블랙리스트 때문에 끝난 막힘이었음
                 self.finished = True
-                log.info("경계 탐색 완료: %s (계획 %d번, 목표 %d개 중 도착 %d, 블랙리스트 %d, 부딪힘 %d)", plan.reason,
+                self.end = "done" if plan.explored else "blocked"
+                self.stats["end_blocked"] = int(self.end == "blocked")
+                log.info("경계 탐색 %s: %s (계획 %d번, 목표 %d개 중 도착 %d, 블랙리스트 %d, 부딪힘 %d)",
+                         "완료" if self.end == "done" else "중단 (막힘)", plan.reason,
                          self.stats["plans"], self.stats["goals"], self.stats["reached"],
                          self.stats["blacklisted"], self.stats["bumps"])
             return
@@ -107,6 +121,29 @@ class Explorer:
         self.plan = None
         self.follower.set_path([])
 
+    def _on_wedge(self, pose: np.ndarray, now: float) -> None:
+        """끼임 = 라이다로는 돌 수 있는데 못 돎 (차체 옆 센서 사각의 낮은 잔해 등, 2026-12-06 sim2d).
+        1) 그 회전에서 앞장서는 차체 모서리 두 곳 바로 바깥을 wedge_mark_sec초 동안 DWA 장애물로 줌 (위치가 추정이라 플래너 지도에는 안 넣음:
+           틀린 자리에 영구 표시하면 문을 막을 수 있음)
+        2) DWA는 잠시 반대 방향으로만 돎 (on_wedge)
+        3) 같은 자리에서 wedge_repeat번 넘게 끼이면 목표 포기"""
+        s = math.copysign(1.0, self.last_cmd.ang)
+        hl = getattr(self.follower, "half_len", 0.72) + 0.1
+        hw = getattr(self.follower, "half_wid", 0.5) + 0.1
+        c, si = math.cos(pose[2]), math.sin(pose[2])
+        # 반시계(+) 회전이면 앞-왼쪽·뒤-오른쪽 모서리가, 시계(-)면 앞-오른쪽·뒤-왼쪽 모서리가 앞장섬
+        for lx, ly in ((hl, s * hw), (-hl, -s * hw)):
+            self._wedge_marks.append((pose[:2] + np.array([c * lx - si * ly, si * lx + c * ly]), now))
+        flip = getattr(self.follower, "on_wedge", None)
+        if flip:
+            flip()
+        self._wedge_spots = [(p, t) for p, t in self._wedge_spots if now - t < self.wedge_repeat_sec]
+        self._wedge_spots.append((pose[:2].copy(), now))
+        if sum(np.hypot(*(p - pose[:2])) < self.wedge_repeat_r for p, _ in self._wedge_spots) >= self.wedge_repeat:
+            self.stats["wedge_giveup"] += 1
+            self._fail_goal(now, "같은 자리 끼임 반복")
+            self._wedge_spots.clear()
+
     def step(self, grid, pose: np.ndarray, scan, now: float, low_pts: np.ndarray | None = None) -> Command:
         if self.finished:
             self.last_cmd = Command(0.0, 0.0, done=True)
@@ -122,6 +159,10 @@ class Explorer:
         self.planner.low = low_pts
         if low_pts is not None and len(low_pts):
             bumps = low_pts if bumps is None else np.concatenate([bumps, low_pts])
+        self._wedge_marks = [(p, t) for p, t in self._wedge_marks if now - t < self.wedge_mark_sec]
+        if self._wedge_marks:
+            marks = np.array([p for p, _ in self._wedge_marks])
+            bumps = marks if bumps is None else np.concatenate([bumps, marks])
 
         # 막힘(라이다에 안 보이는 장애물) 감지
         p0, t0 = self._progress
@@ -165,6 +206,7 @@ class Explorer:
                     self.stats["wedged"] += 1
                     log.info("끼임: %.0f초 동안 회전 명령에도 방향이 거의 안 바뀜 → 뒤로 빠짐", now - wt)
                     self._escape_until = now + self.escape_time
+                    self._on_wedge(pose, now)
                 self._wedge = (None, now)
         else:
             self._wedge = (None, now)
@@ -185,7 +227,7 @@ class Explorer:
         if cmd.done and self.plan is not None and self.plan.goal is not None:
             self.stats["reached"] += 1
             # 도착한 목표는 한동안 다시 고르지 않음: 와서도 경계가 남아 있으면 볼 수 없는 곳 (같은 목표 무한 반복 방지)
-            self.planner.add_blacklist(self.plan.goal.xy, now)
+            self.planner.add_blacklist(self.plan.goal.xy, now, failed=False)
             self.plan = None
             self._replan(grid, pose, now, "도착")
             cmd = self.follower.step(pose, scan, tracks, bumps)

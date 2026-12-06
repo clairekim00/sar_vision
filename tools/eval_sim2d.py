@@ -44,6 +44,15 @@ def job(args):
     return {k: (v if isinstance(v, (int, float, str, bool)) else float(v)) for k, v in r.items()}
 
 
+def done(r) -> bool:
+    """탐색 완료 = 끝났고, 남은 경계가 블랙리스트라서 끝난 것(막힘)이 아님 (2026-12-06부터 구분)."""
+    return bool(r["finished"]) and not r.get("end_blocked", 0)
+
+
+def end_label(r) -> str:
+    return "완료" if done(r) else ("막힘" if r["finished"] else "시간 끝")
+
+
 def ms(vals, fmt="{:.1f}"):
     v = np.array(vals, float)
     v = v[~np.isnan(v)]
@@ -65,16 +74,18 @@ def main() -> None:
     with ProcessPoolExecutor(max_workers=args.workers) as ex:
         for r in ex.map(job, jobs):
             rows.append(r)
-            print(f"{r['config']:9s} seed {r['seed']}: {'완료' if r['finished'] else '시간 끝'} {r['t']:.0f}초 탐색률 {r['cov']:.1%} "
+            print(f"{r['config']:9s} seed {r['seed']}: {end_label(r)} {r['t']:.0f}초 탐색률 {r['cov']:.1%} "
                   f"부딪힘 {r.get('bumps', '-')} 위치 오차 {r['slam_err']:.2f} m ({r['wall']:.0f}초)", flush=True)
 
     print(f"\n시드 {len(args.seeds)}개 × 설정 {len(args.configs)}개, 시간 제한 {args.seconds:.0f}초 (평균 ± 표준편차), 전체 {time.perf_counter() - t0:.0f}초")
-    print("| 설정 | 완료한 시드 | 완료 시간(초, 완료한 것만) | 탐색률 | 위치 오차 평균(m) | 부딪힘 | 목표 포기 | 물체 접촉 |")
-    print("|---|---|---|---|---|---|---|---|")
+    print("('완료' = 남은 경계 없음. 실패로 포기한 경계만 남아 멈춘 것은 '막힘'으로 따로 셈)")
+    print("| 설정 | 완료한 시드 | 막힘으로 끝 | 완료 시간(초, 완료한 것만) | 탐색률 | 위치 오차 평균(m) | 부딪힘 | 목표 포기 | 물체 접촉 |")
+    print("|---|---|---|---|---|---|---|---|---|")
     for c in args.configs:
         rs = [r for r in rows if r["config"] == c]
-        done = [r for r in rs if r["finished"]]
-        print(f"| {c} | {len(done)}/{len(rs)} | {ms([r['t'] for r in done], '{:.0f}')} | {ms([100 * r['cov'] for r in rs])}% | "
+        ok = [r for r in rs if done(r)]
+        blocked = sum(bool(r["finished"]) and not done(r) for r in rs)
+        print(f"| {c} | {len(ok)}/{len(rs)} | {blocked} | {ms([r['t'] for r in ok], '{:.0f}')} | {ms([100 * r['cov'] for r in rs])}% | "
               f"{ms([r['slam_err'] for r in rs], '{:.2f}')} | {ms([r.get('bumps', 0) for r in rs])} | {ms([r.get('blacklisted', 0) for r in rs])} | "
               f"{ms([r.get('contacts', 0) for r in rs])} |")
     low_rows = [r for r in rows if r["config"].startswith("low-")]
@@ -86,9 +97,9 @@ def main() -> None:
             rs = [r for r in low_rows if r["config"] == c]
             if not rs:
                 continue
-            done = [r for r in rs if r["finished"]]
+            ok = [r for r in rs if done(r)]
             print(f"| {c} | {ms([r['low_contacts'] for r in rs])} | {sum(r['low_contacts'] > 0 for r in rs)}/{len(rs)} | "
-                  f"{ms([r['collisions'] for r in rs], '{:.0f}')} | {len(done)}/{len(rs)} | {ms([r['t'] for r in done], '{:.0f}')} | "
+                  f"{ms([r['collisions'] for r in rs], '{:.0f}')} | {len(ok)}/{len(rs)} | {ms([r['t'] for r in ok], '{:.0f}')} | "
                   f"{ms([100 * r['cov'] for r in rs])}% | {ms([100 * r.get('low_recall', float('nan')) for r in rs], '{:.0f}')}% | "
                   f"{ms([100 * r.get('low_precision', float('nan')) for r in rs], '{:.0f}')}% |")
     if args.json:

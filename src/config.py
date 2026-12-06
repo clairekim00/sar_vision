@@ -32,7 +32,7 @@ COCO_PERSON_DIR = DATA_DIR / "coco_person"  # 학습에 섞는 실사 사람 사
 RUNS_DIR = ROOT_DIR / "runs"            # ultralytics 학습 결과
 
 # Unity 프로젝트 (Windows 드라이브). 다른 위치면 SAR_UNITY_DIR 환경 변수로 지정
-UNITY_PROJECT_DIR = Path(os.environ.get("SAR_UNITY_DIR", "/mnt/c/sar_vision/unity_sim"))
+UNITY_PROJECT_DIR = Path(os.environ.get("SAR_UNITY_DIR", "/mnt/c/sar_vision/sim"))
 UNITY_BRIDGE_DIR = UNITY_PROJECT_DIR / "SARBridge"
 
 FINETUNED_MODEL = "sar_person.pt"       # python main.py train 의 기본 출력 (models/)

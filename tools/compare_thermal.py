@@ -18,7 +18,7 @@ import cv2
 from src.config import Settings
 from src.detector import Detector
 
-VIEWS = Path("/mnt/c/sar_vision/unity_sim/SARBridge/views_thermal")
+VIEWS = Path("/mnt/c/sar_vision/sim/SARBridge/views_thermal")
 POSES = ["Standing", "Waving", "Sitting", "Curled", "LyingBack", "LyingFront"]
 
 
