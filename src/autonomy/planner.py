@@ -39,6 +39,9 @@ class Plan:
     path: list[np.ndarray] = field(default_factory=list)     # 월드 좌표 경유점
     frontiers: list[Frontier] = field(default_factory=list)
     reason: str = ""
+    blacklisted: int = 0            # 실패로 포기해 블랙리스트에 든 경계 덩어리 수 (목표 없음이 '탐색 끝'인지 '막힘'인지 구분)
+    unreachable: int = 0            # 경로가 없어 뺀 경계 덩어리 수 (참고용)
+    explored: bool = False          # 목표 없음 = 남은 경계가 없음 (블랙리스트·지도 밖·주행 가능 칸 없음 때문이 아님)
 
 
 class FrontierPlanner:
@@ -52,13 +55,14 @@ class FrontierPlanner:
         self.size_gain = size_gain                 # 경계 칸 하나당 거리 m 할인 (큰 미탐색 영역 우선)
         self.min_goal_dist = min_goal_dist
         self.blacklist_radius, self.blacklist_sec = blacklist_radius, blacklist_sec
-        self.blacklist: list[tuple[np.ndarray, float]] = []
+        self.blacklist: list[tuple[np.ndarray, float, bool]] = []    # (위치, 시각, 실패로 포기했나 — False면 도착해서 넣은 것)
         self.bumps: list[np.ndarray] = []          # 라이다에 안 보이는데 부딪힌 곳 (낮은 잔해 등)
         self.low: np.ndarray | None = None         # 깊이 카메라가 본 낮은 장애물 칸 중심 (n, 2) — 매 스캔 새로 받음 (depth.py)
 
     # ── 입력 ──
-    def add_blacklist(self, xy: np.ndarray, now: float) -> None:
-        self.blacklist.append((np.asarray(xy, float).copy(), now))
+    def add_blacklist(self, xy: np.ndarray, now: float, failed: bool = True) -> None:
+        """failed=False: 도착했는데 경계가 남은 목표 (볼 수 없는 곳). 목표 없음이 '막힘'인지 가를 때 이건 세지 않음."""
+        self.blacklist.append((np.asarray(xy, float).copy(), now, failed))
 
     def add_bump(self, xy: np.ndarray) -> None:
         self.bumps.append(np.asarray(xy, float).copy())
@@ -124,7 +128,7 @@ class FrontierPlanner:
 
     # ── 계획 ──
     def plan(self, grid: OccupancyGrid, pose: np.ndarray, now: float) -> Plan:
-        self.blacklist = [(p, t) for p, t in self.blacklist if now - t < self.blacklist_sec]
+        self.blacklist = [b for b in self.blacklist if now - b[1] < self.blacklist_sec]
         trav = self.traversable(grid)
         rc = tuple(int(v) for v in grid.to_cell(pose[:2]))
         if not grid.in_bounds(np.array(rc)):
@@ -142,6 +146,7 @@ class FrontierPlanner:
         n, labels = cv2.connectedComponents(frontier.astype(np.uint8), connectivity=8)
 
         cands: list[Frontier] = []
+        n_bl = n_unreach = 0
         for k in range(1, n):
             ys, xs = np.nonzero(labels == k)
             if len(xs) < self.min_frontier:
@@ -149,6 +154,7 @@ class FrontierPlanner:
             # 경계 칸 자체는 장애물 옆이라 부풀린 지도에선 못 갈 수 있음 → 덩어리 근처(3칸)에서 갈 수 있는 가장 가까운 칸
             box = dist[max(ys.min() - 3, 0):ys.max() + 4, max(xs.min() - 3, 0):xs.max() + 4]
             if not np.isfinite(box).any():
+                n_unreach += 1
                 continue
             mask = np.zeros_like(frontier)
             mask[ys, xs] = True
@@ -157,17 +163,21 @@ class FrontierPlanner:
             j = int(np.argmin(d))
             gy, gx = divmod(j, grid.w)
             if not np.isfinite(d[gy, gx]):
+                n_unreach += 1
                 continue
             xy = grid.origin + (np.array([gx, gy]) + 0.5) * grid.cell
             dm = float(d[gy, gx]) * grid.cell
             if dm < self.min_goal_dist:
                 continue                                    # 바로 옆 경계: 와서 봤는데도 남은 것 (벽 틈·문 너머처럼 안 보이는 곳)
-            if any(np.hypot(*(xy - p)) < self.blacklist_radius for p, _ in self.blacklist):
+            near = [failed for p, _, failed in self.blacklist if np.hypot(*(xy - p)) < self.blacklist_radius]
+            if near:
+                n_bl += any(near)                           # 실패로 포기한 목표만 '막힘'으로 셈 (도착해서 넣은 것은 볼 수 없는 곳)
                 continue
             cands.append(Frontier((gx, gy), xy, len(xs), dm, dm - self.size_gain * len(xs) * grid.cell))
 
         if not cands:
-            return Plan(None, reason="갈 수 있는 경계 없음 (탐색 완료 또는 막힘)")
+            why = f"남은 경계가 모두 블랙리스트, 그중 {n_bl}개는 실패로 포기 (막힘)" if n_bl else "갈 수 있는 경계 없음 (탐색 완료)"
+            return Plan(None, reason=why, blacklisted=n_bl, unreachable=n_unreach, explored=not n_bl)
         cands.sort(key=lambda f: f.cost)
         goal = cands[0]
         path = self._path(parent, goal.cell, grid)

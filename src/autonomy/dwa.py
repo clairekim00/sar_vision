@@ -41,11 +41,19 @@ class DWAFollower(PathFollower):
         self.yielding = False
         self._rot_dir = 0.0
         self._t, self._t_flip = 0.0, -1e9
+        self._force_dir, self._force_until = 0.0, -1.0     # 끼임 뒤 강제 회전 방향과 끝 시각 (on_wedge)
         # back_rot: 제자리 회전이 막혀 후진, back_block: 앞이 붙어 막혀 후진, turn_arc: 원호로 틀기, yield: 물체에 양보 후진
         self.stats = {"steps": 0, "no_path": 0, "yield": 0, "dyn_slow": 0, "back_rot": 0, "back_block": 0, "turn_arc": 0}
 
     def set_path(self, path) -> None:
         super().set_path(path)
+
+    def on_wedge(self, hold: float = 3.0) -> None:
+        """끼임 (Explorer가 감지): 방금 회전 방향이 라이다에 안 보이는 것에 막힘 → hold초(이 클래스의 스텝 시각) 동안 반대로만 돎.
+        (2026-12-06 sim2d: 차체 옆 센서 사각의 낮은 잔해에 막힌 채 같은 방향 회전을 수백 초 반복)"""
+        s = math.copysign(1.0, self.w) if abs(self.w) > 1e-3 else (self._rot_dir or 1.0)
+        self._force_dir, self._force_until = -s, self._t + hold
+        self._rot_dir, self._t_flip = -s, self._t
 
     # ── 궤적 ──
     def _rollout(self, pose: np.ndarray, vs: np.ndarray, ws: np.ndarray) -> np.ndarray:
@@ -62,16 +70,20 @@ class DWAFollower(PathFollower):
         return np.stack([x, y, th], -1)
 
     def _box_clearance(self, traj: np.ndarray, pts: np.ndarray) -> np.ndarray:
-        """(n, k, 3) 궤적, (m, 2) 점 → (n, k) 차체 상자에서 가장 가까운 점까지 거리."""
+        """(n, k, 3) 궤적, (m, 2) 점 → (n, k) 차체 상자에서 가장 가까운 점까지 부호 있는 거리.
+        점이 상자 안이면 음수 (파고든 깊이). 0으로 자르면 이미 닿은 상태(c0=0)에서 더 파고드는 회전도 '여유 0'으로 같아져
+        충돌 기준 c0 - 0.02가 무엇이든 통과시킴 (2026-12-06 sim2d: 문틀에 닿은 채 벽 쪽 회전 반복, 끼임 44번)."""
         if len(pts) == 0:
             return np.full(traj.shape[:2], 99.0)
         d = pts[None, None] - traj[..., None, :2]                         # (n, k, m, 2)
         c, s = np.cos(traj[..., 2])[..., None], np.sin(traj[..., 2])[..., None]
         lx = d[..., 0] * c + d[..., 1] * s
         ly = -d[..., 0] * s + d[..., 1] * c
-        ex = np.maximum(np.abs(lx) - self.half_len, 0.0)
-        ey = np.maximum(np.abs(ly) - self.half_wid, 0.0)
-        return np.hypot(ex, ey).min(-1)
+        ex = np.abs(lx) - self.half_len
+        ey = np.abs(ly) - self.half_wid
+        outside = np.hypot(np.maximum(ex, 0.0), np.maximum(ey, 0.0))
+        inside = np.minimum(np.maximum(ex, ey), 0.0)                    # 상자 안: 가장 가까운 변까지 깊이 (음수)
+        return (outside + inside).min(-1)
 
     def _dyn_clearance(self, traj: np.ndarray, tracks: list[Track]) -> np.ndarray:
         """움직이는 물체 예측 위치(원)까지 차체 중심 거리 − 반경들 → (n, k)."""
@@ -138,6 +150,9 @@ class DWAFollower(PathFollower):
         ok = ~hit_static & ~hit_dyn
         # 제자리 회전도 차체가 돌다 닿으면 안 됨 (첫 단계만 봄)
         ok &= clear[:, 0] >= min(self.margin * 0.5, c0 - 0.02)
+        forced = self._t < self._force_until
+        if forced:                                  # 끼임 직후: 막혔던 방향 회전 후보는 뺌
+            ok &= ~((np.sign(ws) == -self._force_dir) & (np.abs(ws) > 0.1))
 
         d0 = float(np.hypot(*(tgt - pose[:2])))
         end = traj[:, -1]
@@ -161,9 +176,11 @@ class DWAFollower(PathFollower):
             pref = self._rot_dir if (self._rot_dir and abs(alpha) > math.radians(100)) else (1.0 if alpha > 0 else -1.0)
             if self._rot_dir and pref != self._rot_dir and self._t - self._t_flip < 1.0:
                 pref = self._rot_dir                        # 회전 방향은 1초에 한 번만 바꿈 (좌우 떨림 방지)
+            if forced:
+                pref = self._force_dir
             for sgn in (pref, -pref):
-                if sgn != pref and abs(alpha) < math.radians(100):
-                    break                                   # 반대로 도는 건 목표가 거의 뒤일 때만
+                if sgn != pref and (forced or abs(alpha) < math.radians(100)):
+                    break                                   # 반대로 도는 건 목표가 거의 뒤일 때만 (끼임 직후엔 안 함)
                 cmd = self._rotate(pose, pts, sgn, c0)
                 if cmd is not None:
                     if sgn != self._rot_dir:
@@ -214,7 +231,7 @@ class DWAFollower(PathFollower):
         rot = ok & (vs < 0.05) & (np.abs(ws) > 0.1)
         w = 0.0
         if rot.any():
-            cand = np.where(rot & (np.sign(ws) == np.sign(alpha)), ws, 0.0)
+            cand = np.where(rot & (np.sign(ws) == (self._force_dir if forced else np.sign(alpha))), ws, 0.0)
             w = float(cand[np.argmax(np.abs(cand))]) * 0.5
         return self._out(Command(0.0, w, blocked=True, dynamic=threat is not None or self._near_dyn(pose, tracks)))
 
