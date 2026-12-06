@@ -4,7 +4,7 @@ Unity 재난 현장 시뮬레이션 + Python으로 만든 수색·구조 로봇.
 
 ## 환경
 
-- Windows + WSL2. Python은 WSL의 `.venv`(Python 3.12)에서, Unity는 Windows에서 실행. 코드는 `~/sar_vision`과 `C:\sar_vision` 두 곳에 체크아웃 (`unity_sim/`은 Windows 쪽만).
+- Windows + WSL2. Python은 WSL의 `.venv`(Python 3.12)에서, Unity는 Windows에서 실행. 코드는 `~/sar_vision`과 `C:\sar_vision` 두 곳에 체크아웃 (`sim/`은 Windows 쪽만).
 - Unity 스크립트는 WSL에서 컴파일·테스트할 수 없다. 고친 뒤 Windows 쪽에 동기화해서 사용자가 확인해야 한다.
 
 ## 자주 쓰는 명령
@@ -23,7 +23,7 @@ python tools/eval_sim2d.py --configs low-lidar low-depth clean-depth dwa+loop   
 
 - `src/autonomy/`: 자율주행 (slam, loop, explore, planner, dwa, depth, sim2d …). 탐지는 `src/detector.py`, `src/pipeline.py`.
 - `tools/`: 평가 스크립트 (`eval_sim2d.py`, `eval_slam.py`, `eval_locate.py`).
-- `unity_sim/Assets/Scripts/`: Unity 센서·로봇 (C#).
+- `sim/Assets/Scripts/`: Unity 센서·로봇 (C#).
 - 정답(gt) 격자·위치는 평가에만 쓴다. 자율주행 알고리즘의 입력으로 쓰지 않는다.
 
 ## 작업 규칙
