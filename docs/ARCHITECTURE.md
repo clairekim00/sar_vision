@@ -71,9 +71,18 @@ flowchart LR
 ```
 uint32 seq | float64 t | float32 odom x, y, θ | float32 gt x, y, θ
 | float32 angle_min, angle_inc, range_max | uint16 n | float32 ranges[n]   (0 = 반사 없음)
+| uint16 k | (float32 dt, gyro_z, acc_x)[k]                               (2026-12-07 추가: IMU)
 ```
 
 좌표계: 지도 x = Unity x, 지도 y = Unity z, θ = x축에서 반시계(라디안). `gt`는 평가에만 쓴다.
+
+- **IMU 꼬리** (`LidarSensor.cs`): 지난 스캔 뒤의 IMU 샘플 k개(20 Hz). `dt` = 앞 샘플과의 간격(s), `gyro_z` = 정답 회전 속도 + 바이어스(처음 ±0.0003 rad/s, 랜덤 워크 2e-5 rad/s/√s) + 노이즈(0.004 rad/s), `acc_x` = 앞 방향 가속도 + 노이즈(0.05 m/s²).
+  파서(`Scan.parse`)는 마지막 샘플 시각을 스캔 시각 `t`로 두고 `Scan.imu = [(t, gyro, acc)]`로 만든다.
+- **호환**: 옛 녹화(`.sarlog`)는 꼬리가 없어 `Scan.imu = None` (EKF가 안 켜지고 나머지는 그대로). 옛 파서는 꼬리를 읽지 않으므로 새 녹화도 읽는다. 녹화는 패킷 본문을 그대로 저장하므로 형식 변경은 파서만 따른다.
+- **주행 기록 슬립** (`LidarSensor.cs`, sim2d `TrackSlip`과 같은 수치): Unity 로봇은 명령대로 움직이므로 엔코더 = 실제 이동 ÷ 슬립 계수(전진 ÷ (1−s), 회전 ÷ η).
+  s·η는 OU 과정(시간 상수 2초), 보통 바닥 s 0±0.03·η 1±(0.04+0.10p), 미끄러운 구역(3~6 m 사각형, 3600 m²당 6개) s 0.25±0.10·η 0.7±(0.10+0.15p), p = 제자리 회전 정도.
+  외부 명령으로 전진 중인데 0.3초 넘게 차체가 명령의 10 %도 못 가면 궤도가 헛도는 것으로 보고 명령만큼 기록. 기존 거리 비례 노이즈는 그 위에 그대로 더한다. `trackSlip`·`imu` 체크박스로 끔.
+  sim2d와 다른 점: sim2d는 차체가 명령보다 덜 움직이고(DWA 예측과 실제가 어긋남), Unity는 차체가 명령대로 움직이고 엔코더만 어긋남.
 
 **Python → Unity**: `[uint32 big-endian 길이 N][UTF-8 JSON]`
 

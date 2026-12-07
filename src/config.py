@@ -72,6 +72,7 @@ class Settings:
     record_sensors: bool = True         # logs/autonomy/*.sarlog 로 센서 녹화 (python main.py map --replay 로 재생)
     drive: bool = False                 # True: Python 경계 탐색이 로봇을 운전 (cmd_vel). False: 지도만 만들고 로봇은 Unity 자체 탐색
     local_planner: str = "dwa"          # 지역 회피: "dwa" (움직이는 물체 예측) / "pp" (pure pursuit + 정지, 2단계 비교 기준)
+    ekf: bool = False                   # EKF(엔코더 전진 + IMU 자이로)를 스캔 정합 예측으로 (Unity 패킷에 IMU가 있어야 동작, 2026-12-07~)
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
 
     # 로깅

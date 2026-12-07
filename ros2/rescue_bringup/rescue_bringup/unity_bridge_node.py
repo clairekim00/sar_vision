@@ -4,7 +4,7 @@ source:=unity  기존 TCP 5005 규약 그대로 (Unity FrameStreamer가 접속).
 source:=sim2d  Unity 없이 sim2d(2D 닫힌 루프 시뮬레이터)를 돌려 같은 토픽을 낸다 — WSL만으로 파이프라인 시험.
 
 발행: /scan (LaserScan, base_link), /wheel/odom (Odometry, odom → base_link, 엔코더 주행 기록),
-      /imu/data (Imu, sim2d만 — Unity IMU는 아직 없음), /camera/image_raw (Image, unity만),
+      /imu/data (Imu — sim2d, 또는 Unity 스캔 패킷 꼬리의 IMU 샘플 2026-12-07~), /camera/image_raw (Image, unity만),
       /ground_truth/odom (정답 위치 — 평가·RViz 비교용, 알고리즘 입력으로 쓰지 않음)
 구독: /cmd_vel (Twist) → Unity cmd_vel / sim2d 차체
 """
@@ -92,6 +92,19 @@ class UnityBridge(Node):
         o.twist.covariance[35] = 0.5
         return o
 
+    def publish_imu(self, samples) -> None:
+        """[(gyro_z, acc_x)] → /imu/data. 스탬프는 지금 시각 (ekf_node는 샘플 간격을 스탬프 차로 계산하고 0이면 0.05초로 봄)."""
+        stamp = self.get_clock().now().to_msg()
+        for g, acc in samples:
+            m = Imu()
+            m.header.stamp, m.header.frame_id = stamp, "base_link"
+            m.orientation_covariance[0] = -1.0                # 방향은 안 줌 (자이로·가속도만)
+            m.angular_velocity.z = float(g)
+            m.angular_velocity_covariance[8] = 0.004 ** 2
+            m.linear_acceleration.x = float(acc)
+            m.linear_acceleration_covariance[0] = 0.05 ** 2
+            self.pub_imu.publish(m)
+
     # ── sim2d ──
     def _init_sim2d(self) -> None:
         from src.autonomy import sim2d
@@ -107,16 +120,7 @@ class UnityBridge(Node):
     def tick_sim2d(self) -> None:
         s = self.sim.scan()
         self.publish_scan(s)
-        stamp = self.get_clock().now().to_msg()
-        for _, g, acc in self.sim.imu():
-            m = Imu()
-            m.header.stamp, m.header.frame_id = stamp, "base_link"
-            m.orientation_covariance[0] = -1.0                # 방향은 안 줌 (자이로·가속도만)
-            m.angular_velocity.z = float(g)
-            m.angular_velocity_covariance[8] = 0.004 ** 2
-            m.linear_acceleration.x = float(acc)
-            m.linear_acceleration_covariance[0] = 0.05 ** 2
-            self.pub_imu.publish(m)
+        self.publish_imu([(g, acc) for _, g, acc in self.sim.imu()])
         lin, ang = self.cmd_now()
         for _ in range(2):                               # 라이다 10 Hz, 물리 20 Hz (sim2d.run과 같음)
             self.sim.move(lin, ang, 0.05)
@@ -134,7 +138,10 @@ class UnityBridge(Node):
     def tick_unity(self) -> None:
         for kind, body in self.src.poll_sensors():
             if kind == KIND_SCAN:
-                self.publish_scan(Scan.parse(body))
+                s = Scan.parse(body)
+                self.publish_scan(s)
+                if s.imu is not None:
+                    self.publish_imu([(g, acc) for _, g, acc in s.imu])
             elif kind == KIND_EVENT:
                 pass                                      # 정답 격자·깊이 등 이벤트는 다음 단계에서 토픽으로
         frame = self.src.read(timeout=0.0)

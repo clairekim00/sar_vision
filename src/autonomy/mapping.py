@@ -109,6 +109,8 @@ class MappingSession:
 
     def on_scan(self, s: Scan, imu: list[tuple[float, float, float]] | None = None) -> None:
         """imu: 지난 스캔 뒤의 IMU 샘플 [(t, gyro_z, acc_x)] — 주면 EKF·FusedOdom이 동작."""
+        if imu is None and s.imu is not None:      # Unity 패킷에 실린 IMU (2026-12-07~)
+            imu = [tuple(r) for r in s.imu]
         if not self.maps:
             (x0, y0), (x1, y1) = DEFAULT_AREA
             self._make_maps((x0, y0), (x1 - x0, y1 - y0))

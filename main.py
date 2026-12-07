@@ -59,7 +59,7 @@ def cmd_eval(args, settings: Settings) -> None:
 def cmd_map(args, settings: Settings) -> None:
     from src.autonomy.replay import run
 
-    run(args.replay, cell=args.cell, out=args.out, every=args.every)
+    run(args.replay, cell=args.cell, out=args.out, every=args.every, ekf=args.ekf)
 
 
 def main() -> None:
@@ -99,6 +99,7 @@ def main() -> None:
     p.add_argument("--cell", type=float, default=settings.map_cell, help="지도 칸 크기 (m)")
     p.add_argument("--out", type=Path, help="지도 그림 (기본: 녹화 파일 이름.png)")
     p.add_argument("--every", type=int, default=0, help="N 스캔마다 중간 지표 출력 (0 = 끝에만)")
+    p.add_argument("--ekf", action="store_true", help="EKF(엔코더 + IMU 자이로)를 스캔 정합 예측으로 (녹화에 IMU가 있어야 함)")
     p.set_defaults(func=cmd_map)
 
     args = ap.parse_args()
