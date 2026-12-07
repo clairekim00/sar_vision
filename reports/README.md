@@ -7,4 +7,4 @@
 - `YYYY-MM-DD_주제.json`: 보고서에 쓴 원본 숫자 (예: `2026-12-06_eval_sim2d.json`, `tools/eval_sim2d.py --json`으로 만듦)
 - `img/`: 보고서와 요약에 쓰는 그림 (`summary_results.png`는 `tools/make_summary_figure.py`로 다시 만듦)
 
-날짜별 시도와 수치는 저장소 루트의 `WORKLOG.md`(자율주행, 지난 날짜는 `docs/worklog/`), `WORKLOG_DETECTION.md`(탐지)에 있습니다.
+날짜별 시도와 수치는 `docs/worklog/`의 `autonomy.md`(자율주행, 지난 날짜는 날짜별 파일), `detection.md`(탐지)에 있습니다.

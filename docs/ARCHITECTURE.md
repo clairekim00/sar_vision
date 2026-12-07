@@ -217,4 +217,4 @@ Unity 주행은 느리고 매번 다르므로(구조대·구급차가 움직임)
 | 임무 시연 영상 | 탐색 → 요구조자 인식 → 복귀 원테이크 영상 | 자율주행 전체 파이프라인 통합 및 상태 제어 능력 |
 | 트러블슈팅 문서 | GitHub README 및 문제 해결 기록 | 통신 지연, 회전 오차, 탐색 루프 등 실제 디버깅 경험 |
 
-결과 수치와 실패 기록은 [WORKLOG.md](../WORKLOG.md) (자율주행), 탐지·오탐 기록은 [WORKLOG_DETECTION.md](../WORKLOG_DETECTION.md).
+결과 수치와 실패 기록은 [worklog/autonomy.md](worklog/autonomy.md) (자율주행), 탐지·오탐 기록은 [worklog/detection.md](worklog/detection.md).

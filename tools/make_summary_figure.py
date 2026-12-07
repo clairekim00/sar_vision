@@ -1,4 +1,4 @@
-"""포트폴리오 요약 그림 (reports/img/summary_results.png). 수치는 WORKLOG.md의 표에서 옮겨 온 것이다.
+"""포트폴리오 요약 그림 (reports/img/summary_results.png). 수치는 docs/worklog/autonomy.md의 표에서 옮겨 온 것이다.
 
     python tools/make_summary_figure.py
 """
