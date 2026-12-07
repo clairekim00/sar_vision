@@ -28,7 +28,8 @@ class DWAFollower(PathFollower):
     def __init__(self, v_max: float = 1.0, w_max: float = 1.2, acc_v: float = 2.0, acc_w: float = 3.0,
                  horizon: float = 2.0, dt: float = 0.2, window_dt: float = 0.5, nv: int = 6, nw: int = 13,
                  half_len: float = 0.72, half_wid: float = 0.5, margin: float = 0.12, sense: float = 4.0,
-                 dyn_margin: float = 0.5, v_back: float = 0.4, hug_clear: float = 0.45, **kw):
+                 dyn_margin: float = 0.5, v_back: float = 0.4, hug_clear: float = 0.45,
+                 no_idle: bool = False, eta_spread: float = 0.0, rot_pen: float = 0.0, **kw):
         super().__init__(v_max=v_max, w_max=w_max, **kw)
         self.acc_v, self.acc_w = acc_v, acc_w
         self.horizon, self.dt, self.window_dt = horizon, dt, window_dt
@@ -36,6 +37,12 @@ class DWAFollower(PathFollower):
         self.half_len, self.half_wid, self.margin = half_len, half_wid, margin
         self.sense, self.dyn_margin, self.v_back = sense, dyn_margin, v_back
         self.hug_clear = hug_clear
+        # 궤도형(스키드 스티어) 설정 — 기본값은 기존 동작 (2026-12-07 이전)
+        # no_idle: 경로가 있는데 정지(v≈0, w≈0)를 최선으로 고르지 않음. 정지밖에 없으면 막힘(blocked)으로 알려 Explorer가 다시 계획
+        #          (12-07 sim2d floor-ekf seed 2: 벽 옆 여유 0.15 m에서 정지가 점수 최고 → 막힘 표시 없이 약 50초 서 있음)
+        # eta_spread: 실제 회전 = 명령 × η (궤도 슬립). η ∈ {1−e, 1, 1+e}로 굴린 궤적 중 가장 나쁜 여유로 충돌 검사
+        # rot_pen: 장애물 가까이(여유 < hug_clear×2)에서 큰 각속도 벌점 (제자리 회전이 슬립을 가장 크게 만듦)
+        self.no_idle, self.eta_spread, self.rot_pen = no_idle, eta_spread, rot_pen
         self.v, self.w = 0.0, 0.0                    # 지난 명령 (= 지금 속도 추정)
         self.best_traj: np.ndarray | None = None     # 고른 궤적 (그림용, 월드 좌표)
         self.yielding = False
@@ -136,6 +143,9 @@ class DWAFollower(PathFollower):
         vs, ws = vs.ravel(), ws.ravel()
         traj = self._rollout(pose, vs, ws)
         clear = self._box_clearance(traj, pts)
+        if self.eta_spread > 0:                     # 슬립으로 덜·더 도는 경우의 여유도 봄 (점수용 궤적은 명목 η=1)
+            for eta in (1.0 - self.eta_spread, 1.0 + self.eta_spread):
+                clear = np.minimum(clear, self._box_clearance(self._rollout(pose, vs, ws * eta), pts))
         dclear = self._dyn_clearance(traj, tracks)
         # 멈출 수 있는 거리 안의 충돌만 치명적: 단계별 시간 t에서 이미 감속을 시작해도 못 피하는 구간
         k = traj.shape[1]
@@ -168,6 +178,11 @@ class DWAFollower(PathFollower):
         hug = np.clip((self.hug_clear - clear.min(1)) / self.hug_clear, 0, 1)
         score = (1.2 * progress + 0.8 * (1 - head) + 0.5 * cmin + 0.2 * vs / self.v_max - 1.0 * dyn_pen
                  - 0.4 * np.minimum(off, 2.0) - 1.0 * hug)
+        if self.rot_pen > 0:
+            near = np.clip((2 * self.hug_clear - clear.min(1)) / (2 * self.hug_clear), 0, 1)
+            score = score - self.rot_pen * near * np.abs(ws) / self.w_max
+        if self.no_idle:
+            ok &= ~((vs < 0.05) & (np.abs(ws) < 0.1))
 
         alpha = wrap(math.atan2(tgt[1] - pose[1], tgt[0] - pose[0]) - pose[2])
         if abs(alpha) > self.rotate_in_place:

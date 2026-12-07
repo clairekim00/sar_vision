@@ -21,6 +21,7 @@ import numpy as np
 
 from ..config import AUTONOMY_DIR, setup_logging
 from . import viz
+from .dwa import DWAFollower
 from .explore import Explorer
 from .mapping import MappingSession
 from .depth import camera_rays
@@ -119,8 +120,11 @@ class TrackSlip:
     SURF = {False: dict(s=0.0, s_sd=0.03, eta=1.0, eta_sd=0.04, eta_pivot_sd=0.10),
             True: dict(s=0.25, s_sd=0.10, eta=0.7, eta_sd=0.10, eta_pivot_sd=0.15)}
 
-    def __init__(self, rng: np.random.Generator, tau: float = 2.0):
+    def __init__(self, rng: np.random.Generator, tau: float = 2.0, scale: float = 1.0):
+        """scale: 슬립 크기 배율 (민감도 실험) — s 평균·표준편차, η의 1에서 벗어난 정도·표준편차에 곱함."""
         self.rng, self.tau = rng, tau
+        self.surf = {k: dict(s=c["s"] * scale, s_sd=c["s_sd"] * scale, eta=1 - (1 - c["eta"]) * scale, eta_sd=c["eta_sd"] * scale,
+                             eta_pivot_sd=c["eta_pivot_sd"] * scale) for k, c in self.SURF.items()}
         self.zs = 0.0                                 # 표준정규 OU 상태 (전진 슬립, 회전 효율)
         self.ze = 0.0
 
@@ -130,7 +134,7 @@ class TrackSlip:
         k = math.sqrt(1 - a * a)
         self.zs = a * self.zs + k * float(self.rng.normal())
         self.ze = a * self.ze + k * float(self.rng.normal())
-        c = self.SURF[slippery]
+        c = self.surf[slippery]
         rot = abs(ang) * self.TRACK / 2
         p = rot / (abs(lin) + rot) if (abs(lin) + rot) > 1e-6 else 0.0
         s = float(np.clip(c["s"] + c["s_sd"] * self.zs, -0.05, 0.6))
@@ -143,7 +147,9 @@ class Imu:
     수치(가정, 보급형 MEMS): 자이로 노이즈 0.004 rad/s(샘플당, 20 Hz), 처음 바이어스 ±0.0003 rad/s(정지 보정 뒤 남는 값, 약 60°/h),
     바이어스 랜덤 워크 2e-5 rad/s/√s, 가속도 노이즈 0.05 m/s²."""
 
-    def __init__(self, rng: np.random.Generator, gyro_sd=0.004, bias0=0.0003, bias_rw=2e-5, acc_sd=0.05):
+    def __init__(self, rng: np.random.Generator, gyro_sd=0.004, bias0=0.0003, bias_rw=2e-5, acc_sd=0.05, scale: float = 1.0):
+        """scale: 노이즈·바이어스 배율 (민감도 실험)."""
+        gyro_sd, bias0, bias_rw, acc_sd = gyro_sd * scale, bias0 * scale, bias_rw * scale, acc_sd * scale
         self.rng = rng
         self.gyro_sd, self.bias_rw, self.acc_sd = gyro_sd, bias_rw, acc_sd
         self.bias = float(rng.uniform(-bias0, bias0))
@@ -233,11 +239,12 @@ class Sim2D:
     HALF_LEN, HALF_WID = 0.72, 0.5          # Unity RobotController.BodyHalf와 같은 차체 상자
 
     def __init__(self, world: GtGrid, start=(8.0, 8.0, 0.0), beams=360, rmax=30.0, seed=1,
-                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None, low=None, people=None, slip=None):
+                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None, low=None, people=None, slip=None,
+                 slip_scale: float = 1.0, imu_scale: float = 1.0):
         self.world = world
         self.slip_zone = slip            # make_slip_zones 결과(bool 격자) 또는 None = 슬립 모델 끔 (기존 동작: 주행 기록 = 실제 이동 + 노이즈)
-        self.track = TrackSlip(np.random.default_rng(seed + 600)) if slip is not None else None
-        self.imu_dev = Imu(np.random.default_rng(seed + 700)) if slip is not None else None
+        self.track = TrackSlip(np.random.default_rng(seed + 600), scale=slip_scale) if slip is not None else None
+        self.imu_dev = Imu(np.random.default_rng(seed + 700), scale=imu_scale) if slip is not None else None
         self.slip_time = 0.0             # 미끄러운 구역에서 움직인 시간 (초)
         self.people = people            # make_people 결과 또는 None
         self.prng = np.random.default_rng(seed + 300)   # 사람 탐지 난수 (주행 노이즈 난수와 분리 — 사람을 켜도 주행은 그대로)
@@ -453,16 +460,19 @@ class Sim2D:
 
 def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", agents: bool = True,
         quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
-        people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False) -> dict:
+        people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
+        slip_scale: float = 1.0, imu_scale: float = 1.0) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
-    ekf: 엔코더 + 자이로 EKF 예측을 스캔 정합 시작 위치로 (slip과 같이, IMU가 있어야 함)."""
+    ekf: 엔코더 + 자이로 EKF 예측을 스캔 정합 시작 위치로 (slip과 같이, IMU가 있어야 함).
+    dwa_kw: DWAFollower 설정 (no_idle, eta_spread, rot_pen 등 — dwa.py)."""
     world = make_world(seed=seed)
     sim = Sim2D(world, seed=(seed + 1) if sim_seed is None else sim_seed, agents=make_agents() if agents else None,
                 low=make_low_debris(world, low, seed) if low else None,
                 people=make_people(world, seed=seed) if people else None,
-                slip=(make_slip_zones(world, slip, seed) if slip else np.zeros(world.occ.shape, bool)) if slip is not None else None)
+                slip=(make_slip_zones(world, slip, seed) if slip else np.zeros(world.occ.shape, bool)) if slip is not None else None,
+                slip_scale=slip_scale, imu_scale=imu_scale)
     if ekf and slip is None:
         raise ValueError("ekf는 IMU가 필요하므로 slip과 같이 써야 함")
     sess = MappingSession(cell=0.5, loop=loop, ekf=ekf)
@@ -473,7 +483,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     if depth and sim.low is not None:
         sess.on_gt_low(sim.gt_low())
     sent: list[dict] = []
-    ex = Explorer(lambda m: sent.append(m) or True, local=local)
+    ex = Explorer(lambda m: sent.append(m) or True, local=local,
+                  follower=DWAFollower(**dwa_kw) if (dwa_kw and local == "dwa") else None)
     ex.check_enabled = check
     ex.verify, ex.survivors = verify, sess.locator.map
     cmd = {"lin": 0.0, "ang": 0.0}
@@ -523,6 +534,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
            "cov": coverage(sess.maps["gt"], world), "slam_err": sess.error_stats("slam")[1],
            "collisions": sim.collisions, "coll_agent": sim.collisions_agent, "contacts": sim.contacts, "contacts_moving": sim.contacts_moving,
            "min_gap": sim.min_agent_gap, "low_contacts": sim.low_contacts,
+           "coll_static": sim.collisions - sim.collisions_agent,          # 벽·잔해에 막힌 이동 (물체 제외)
+           "t90": next((t for t, _, c in sess.timeline if c >= 0.9), float("nan")),   # 탐색률 90 % 도달 시각 (10초 단위)
            **({f"low_{k}": v for k, v in sess.low.score(sim.gt_low(), world).items()} if depth and sess.low is not None and sim.low is not None else {}),
            **ex.stats, **getattr(ex.follower, "stats", {})}
     for k, v in perr.items():
