@@ -1,0 +1,83 @@
+Panels:
+  - Class: rviz_common/Displays
+    Name: Displays
+Visualization Manager:
+  Class: ""
+  Displays:
+    - Class: rviz_default_plugins/Grid
+      Name: Grid
+      Enabled: true
+      Reference Frame: map
+      Cell Size: 5
+      Plane Cell Count: 40
+    - Class: rviz_default_plugins/Map
+      Name: Map (scan matching)
+      Enabled: true
+      Topic:
+        Value: /map
+        Durability Policy: Transient Local
+      Color Scheme: map
+      Alpha: 0.8
+    - Class: rviz_default_plugins/LaserScan
+      Name: Scan
+      Enabled: true
+      Topic:
+        Value: /scan
+      Size (m): 0.08
+      Color Transformer: FlatColor
+      Color: 255; 255; 255
+    - Class: rviz_default_plugins/Path
+      Name: Global path
+      Enabled: true
+      Topic:
+        Value: /global_path
+      Color: 0; 184; 148
+      Line Width: 0.08
+      Line Style: Billboards
+    - Class: rviz_default_plugins/Odometry
+      Name: EKF (odom frame)
+      Enabled: true
+      Topic:
+        Value: /odometry/filtered
+      Keep: 300
+      Position Tolerance: 0.3
+      Angle Tolerance: 0.2
+      Shape:
+        Value: Arrow
+        Color: 242; 166; 0
+        Shaft Length: 0.4
+        Head Length: 0.2
+      Covariance:
+        Value: false
+    - Class: rviz_default_plugins/Odometry
+      Name: Wheel odometry
+      Enabled: false
+      Topic:
+        Value: /wheel/odom
+      Keep: 300
+      Shape:
+        Value: Arrow
+        Color: 37; 125; 224
+    - Class: rviz_default_plugins/Pose
+      Name: SLAM pose
+      Enabled: true
+      Topic:
+        Value: /slam/pose
+      Shape: Axes
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Victims
+      Enabled: true
+      Topic:
+        Value: /victims
+    - Class: rviz_default_plugins/TF
+      Name: TF
+      Enabled: true
+  Global Options:
+    Fixed Frame: map
+    Background Color: 30; 30; 30
+  Views:
+    Current:
+      Class: rviz_default_plugins/TopDownOrtho
+      Scale: 12
+      X: 20
+      Y: 20
