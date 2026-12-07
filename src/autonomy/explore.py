@@ -113,6 +113,7 @@ class Explorer:
         self.rth_merge_r = 4.0                   # 생존자 수를 셀 때 이 거리(m) 안 확정 군집은 한 사람 (localize.suspects의 sep과 같음)
         self.home_r = 1.0                        # 출발점 이 거리(m) 안이면 도착
         self.home: np.ndarray | None = None
+        self.home_how: str | None = None         # 도착 방식: "도착" / "출발점 근처 막힘 (...)"
         self.mode = "explore"                    # explore → return → home
         self.rth_reason: str | None = None       # all_found / time / explored
         self.home_eta: float | None = None       # 최근 복귀 예상 시간 (초)
@@ -295,14 +296,21 @@ class Explorer:
         log.info("출발점 복귀 시작 (%s): 경과 %.0f초, 예상 복귀 %s초", {"all_found": "생존자 모두 확정", "time": "시간 한도",
                  "explored": "탐색 끝"}[reason], now - self._t_start, f"{self.home_eta:.0f}" if self.home_eta is not None else "-")
 
+    def _arrive(self, now: float, d: float, why: str) -> Command:
+        self.mode, self.finished = "home", True
+        self.home_how = why
+        log.info("출발점 %s: 복귀 %.0f초 (전체 %.0f초), 남은 거리 %.2f m", why, now - self._t_return, now - self._t_start, d)
+        self.plan = None
+        self.follower.set_path([])
+        self._escape_until = -1.0
+        self.last_cmd = Command(0.0, 0.0, done=True)
+        self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
+        return self.last_cmd
+
     def _return_step(self, grid, pose, scan, now, tracks, bumps) -> Command:
         d = float(np.hypot(*(pose[:2] - self.home)))
         if d < self.home_r or (getattr(self, "_home_end", False) and d < self.home_done_r):
-            self.mode, self.finished = "home", True
-            log.info("출발점 도착: 복귀 %.0f초 (전체 %.0f초), 남은 거리 %.2f m", now - self._t_return, now - self._t_start, d)
-            self.last_cmd = Command(0.0, 0.0, done=True)
-            self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
-            return self.last_cmd
+            return self._arrive(now, d, "도착")
         if self.plan is None or self.plan.goal is None or now - self._t_plan > self.replan_every:
             self._t_plan = now
             p = self.planner.plan_to(grid, pose, self.home)
@@ -328,6 +336,8 @@ class Explorer:
             elif now - self._t_block > self.block_replan:
                 self._t_block = None
                 self.stats["blocked_replans"] += 1
+                if d < self.home_done_r:
+                    return self._arrive(now, d, "출발점 근처 막힘 (앞이 막힘)")
                 self.plan = None
         else:
             self._t_block = None
@@ -343,6 +353,11 @@ class Explorer:
             self._end_check(now, False, why)
             return
         if self.mode == "return":                # 출발점은 블랙리스트하지 않음: 경로만 다시 (부딪힌 곳은 이미 장애물로 표시됨)
+            if self._last_xy is not None and np.hypot(*(self._last_xy - self.home)) < self.home_done_r:
+                # 출발점 바로 앞에서 막힘 = 출발점 자리가 차 있음 → 그 자리에서 도착 처리 (더 파고들면 부딪힘 표시가 쌓여 오히려 멀어짐:
+                # 2026-12-07 Unity 출발점이 구급차 진입로라 구급차가 막아 1.6 m 앞에서 부딪힘 22번, 11 m 밀려남)
+                self._arrive(now, float(np.hypot(*(self._last_xy - self.home))), f"출발점 근처 막힘 ({why})")
+                return
             log.info("복귀 경로 다시 계획 (%s)", why)
             self.plan = None
             self.follower.set_path([])
@@ -501,6 +516,8 @@ class Explorer:
                 self._wedge = (None, now)
         else:
             self._wedge = (None, now)
+        if self.mode == "home":                  # 이 스텝 감시 중(_fail_goal)에 출발점 근처 막힘으로 도착 처리됨
+            return self._send(Command(0.0, 0.0, done=True))
         if now < self._escape_until:
             esc = getattr(self.follower, "escape_cmd", None)       # DWA: 뒤·앞 여유를 라이다로 확인
             self.last_cmd = esc(pose, scan, bumps) if esc else Command(-0.3, 0.0)

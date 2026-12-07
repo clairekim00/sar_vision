@@ -565,7 +565,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                  "방향 RMSE 주행 기록 %.1f° / 엔코더+자이로 %.1f° / 스캔 정합 %.1f°", " + EKF" if ekf else "",
                  sim.slip_time, res["odom_rmse"], res["fused_rmse"], res["slam_rmse"], res["odom_yaw_rmse"], res["fused_yaw_rmse"], res["slam_yaw_rmse"])
     if rth:
-        res.update(rth_reason=ex.rth_reason, t_return=ex._t_return, eta=ex.home_eta, t_home=t_home, home=ex.mode == "home",
+        res.update(rth_reason=ex.rth_reason, home_how=ex.home_how, t_return=ex._t_return, eta=ex.home_eta, t_home=t_home, home=ex.mode == "home",
                    home_err=float(np.hypot(*(sim.pose[:2] - start_xy))),           # 정답 위치로 잰 출발점과의 거리 (채점용)
                    return_dist=(sess.distance - rth_d0) if rth_d0 is not None else None,
                    in_time=(t_home is not None and (mission_time is None or t_home <= mission_time)))

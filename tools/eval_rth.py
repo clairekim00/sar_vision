@@ -33,7 +33,7 @@ CONFIGS = {
     "found": dict(seconds=800, mission_time=600, people=True, check=True),
     "explored": dict(seconds=900),
 }
-KEYS = ("rth_reason", "t_return", "t_home", "home", "in_time", "home_err", "eta", "return_dist", "cov", "found", "people", "false_conf", "coll_static")
+KEYS = ("rth_reason", "home_how", "t_return", "t_home", "home", "in_time", "home_err", "eta", "return_dist", "cov", "found", "people", "false_conf", "coll_static")
 
 
 def one(args):

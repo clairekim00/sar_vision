@@ -39,8 +39,10 @@ def load_gt_grid(path: Path) -> GtGrid | None:
     return None
 
 
-def replay(path: Path, gt_grid: GtGrid | None = None) -> tuple[MappingSession, float, float]:
-    s = MappingSession(0.5)
+def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True) -> tuple[MappingSession, float, float]:
+    # ekf: 녹화에 IMU가 있으면 실주행처럼 EKF 예측을 스캔 정합에 씀 (IMU 없는 녹화에선 효과 없음).
+    # 슬립 켠 녹화를 EKF 없이 재생하면 정합이 지도 밖으로 벗어나 멈춤 (2026-12-08 run_20261207_235022)
+    s = MappingSession(0.5, ekf=ekf)
     t0 = t1 = None
     for it in read_recording(path):
         if gt_grid is not None and s.gt_grid is None and not isinstance(it, GtGrid):

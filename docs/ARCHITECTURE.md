@@ -148,7 +148,7 @@ stateDiagram-v2
     EXPLORE --> RETURN_HOME: all_found · time · explored
     CHECK --> RETURN_HOME: all_found · time (확인 중단)
     RETURN_HOME --> CHECK: explored로 복귀 중 남은 의심 위치
-    RETURN_HOME --> DONE: 출발점 1 m 안 (또는 출발점 가장 가까운 주행 가능 칸에 도착하고 2.5 m 안)
+    RETURN_HOME --> DONE: 출발점 1 m 안 (또는 경로 끝에 도착했거나 막혔는데 2.5 m 안)
     DONE --> [*]
 ```
 
@@ -160,6 +160,7 @@ stateDiagram-v2
 
 - 출발점 = 첫 스캔의 스캔 정합 위치. 복귀 경로는 `FrontierPlanner.plan_to` (출발점 1.5 m 안에서 갈 수 있는 가장 가까운 칸, 출발점 칸이 벽 부풀림 안일 수 있음).
 - 복귀 중에도 부딪힘·끼임·진척 없음·탈출 동작은 탐색과 같다. 목표(출발점)를 블랙리스트하는 대신 경로만 다시 계획한다.
+- 출발점 2.5 m 안에서 막히면 그 자리에서 도착 처리 (출발점 자리를 다른 물체가 차지한 경우. 12-07 Unity에서 구급차 교착에 막혀 부딪힘 표시가 쌓이고 11 m 밀려남).
 - ROS 2: `mission_manager_node`가 같은 상태 이름(EXPLORE / FOUND / RETURN_HOME / DONE)을 `/mission_state`로 발행 (지금은 상태 전이만).
 
 ## 4. 정답 데이터의 분리
@@ -227,7 +228,7 @@ Unity 주행은 느리고 매번 다르므로(구조대·구급차가 움직임)
 | 1 | 궤도형(스키드 스티어) 슬립 모델 + IMU 시뮬레이션 (sim2d 먼저, 그다음 Unity) | 제자리 회전·미끄러운 구역에서 오도메트리 오차가 재현됨 |
 | 2 | EKF (주행 기록 + IMU) → 스캔 정합의 예측값으로 사용 | sim2d 여러 시드에서 오도메트리 단독 vs EKF + 스캔 정합 위치 RMSE 그래프 |
 | 3 | 궤도형 특화 DWA 튜닝 (회전 가중치, 장애물 여유) + 좁은 통로 시나리오 | 기존 DWA 대비 벽 접촉 횟수 감소, 주행 시간 단축 수치 |
-| 4 | 출발점 복귀(Return-to-Home)와 복귀 조건 (모든 생존자 발견 / 시간 한도) | sim2d에서 탐색 → 발견 → 복귀가 사람 개입 없이 끝남 — sim2d 20/20 도착, Unity 1회 시간 한도 복귀 성공 (12-07, 3장 상태도). Unity all_found 확인 남음 |
+| 4 | 출발점 복귀(Return-to-Home)와 복귀 조건 (모든 생존자 발견 / 시간 한도) | sim2d에서 탐색 → 발견 → 복귀가 사람 개입 없이 끝남 — sim2d 20/20 도착, Unity 3회 중 2회 도착 (시간 한도·생존자 모두 확정, 12-08, 3장 상태도). 실패 1회는 구급차 교착 |
 | 5 | ROS 2 (Jazzy) 브리지: 기존 TCP 규약을 유지하고 Python 브리지 노드가 `/scan` `/odom` `/imu` `/tf` `/map` 발행. 직접 구현한 EKF와 `robot_localization` 비교. 생존자 위치를 RViz2 마커로 표시 | RViz2에서 지도·위치·생존자 마커가 실시간으로 보임 |
 | 6 | Unity 통합 실행 | 탐색 → 요구조자 인식 → 복귀를 한 번에 녹화한 영상 |
 
