@@ -74,6 +74,9 @@ class Settings:
     local_planner: str = "dwa"          # 지역 회피: "dwa" (움직이는 물체 예측) / "pp" (pure pursuit + 정지, 2단계 비교 기준)
     ekf: bool = False                   # EKF(엔코더 전진 + IMU 자이로)를 스캔 정합 예측으로 (Unity 패킷에 IMU가 있어야 동작, 2026-12-07~)
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
+    rth: bool = False                   # 출발점 복귀: 생존자 모두 확정 / 시간 한도 / 탐색 끝이면 출발점으로 돌아와 정지 (drive일 때, 2026-12-07~)
+    mission_time: float = 0.0           # 임무 시간 한도 (초, 0 = 없음). 남은 시간이 복귀 예상 시간보다 작아지면 복귀
+    expected_survivors: int = 0         # 신고된 요구조자 수 (0 = 모름). 확정 수가 이만큼이면 복귀
 
     # 로깅
     log_level: str = "INFO"

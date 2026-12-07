@@ -461,12 +461,15 @@ class Sim2D:
 def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", agents: bool = True,
         quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
         people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
-        slip_scale: float = 1.0, imu_scale: float = 1.0) -> dict:
+        slip_scale: float = 1.0, imu_scale: float = 1.0, rth: bool = False, mission_time: float | None = None,
+        expected: int | None = None) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
     ekf: 엔코더 + 자이로 EKF 예측을 스캔 정합 시작 위치로 (slip과 같이, IMU가 있어야 함).
-    dwa_kw: DWAFollower 설정 (no_idle, eta_spread, rot_pen 등 — dwa.py)."""
+    dwa_kw: DWAFollower 설정 (no_idle, eta_spread, rot_pen 등 — dwa.py).
+    rth: 출발점 복귀. mission_time: 임무 시간 한도 (초), expected: 신고된 요구조자 수 (None이고 people이면 실제 인원 = 신고가 정확한 경우).
+    rth면 seconds는 시뮬 상한 (복귀가 늦어지는 경우를 보려고 mission_time보다 넉넉히)."""
     world = make_world(seed=seed)
     sim = Sim2D(world, seed=(seed + 1) if sim_seed is None else sim_seed, agents=make_agents() if agents else None,
                 low=make_low_debris(world, low, seed) if low else None,
@@ -487,6 +490,11 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                   follower=DWAFollower(**dwa_kw) if (dwa_kw and local == "dwa") else None)
     ex.check_enabled = check
     ex.verify, ex.survivors = verify, sess.locator.map
+    if rth:
+        ex.rth, ex.mission_time = True, mission_time
+        ex.expected_survivors = expected if expected is not None else (int(sim.people[2].sum()) if people else None)
+    start_xy = sim.pose[:2].copy()
+    rth_d0 = t_home = None
     cmd = {"lin": 0.0, "ang": 0.0}
     dt, t0 = 0.1, time.perf_counter()
     timeline = []
@@ -517,7 +525,11 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                     sess.locator.map.add(float(m[0]), float(m[1]), cf, rg, sim.t, fid)
             sus, conf = sess.locator.map.suspects()
         c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth else None,
-                    suspects=sus if check else None, confirmed=conf if check else None)
+                    suspects=sus if check else None, confirmed=conf if (check or rth) else None)
+        if rth and rth_d0 is None and ex.mode != "explore":
+            rth_d0 = sess.distance
+        if rth and t_home is None and ex.mode == "home":
+            t_home = sim.t
         if check and ex.finished and ex.check is None:
             ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, suspects=sus, confirmed=conf)   # 탐색이 끝나도 남은 의심 위치 확인
         cmd = {"lin": c.lin, "ang": c.ang}
@@ -552,6 +564,15 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         log.info("슬립 모델%s: 미끄러운 구역 주행 %.0f초. 위치 RMSE 주행 기록 %.2f m / 엔코더+자이로 %.2f m / 스캔 정합 %.2f m, "
                  "방향 RMSE 주행 기록 %.1f° / 엔코더+자이로 %.1f° / 스캔 정합 %.1f°", " + EKF" if ekf else "",
                  sim.slip_time, res["odom_rmse"], res["fused_rmse"], res["slam_rmse"], res["odom_yaw_rmse"], res["fused_yaw_rmse"], res["slam_yaw_rmse"])
+    if rth:
+        res.update(rth_reason=ex.rth_reason, t_return=ex._t_return, eta=ex.home_eta, t_home=t_home, home=ex.mode == "home",
+                   home_err=float(np.hypot(*(sim.pose[:2] - start_xy))),           # 정답 위치로 잰 출발점과의 거리 (채점용)
+                   return_dist=(sess.distance - rth_d0) if rth_d0 is not None else None,
+                   in_time=(t_home is not None and (mission_time is None or t_home <= mission_time)))
+        log.info("출발점 복귀: 이유 %s, 시작 %s초, 도착 %s초, 복귀 주행 %s m, 정답 기준 출발점과 거리 %.2f m%s", ex.rth_reason,
+                 f"{ex._t_return:.0f}" if ex._t_return is not None else "-", f"{t_home:.0f}" if t_home is not None else "-",
+                 f"{res['return_dist']:.0f}" if res["return_dist"] is not None else "-", res["home_err"],
+                 f", 한도 {mission_time:.0f}초 {'안' if res['in_time'] else '넘김'}" if mission_time else "")
     if people:
         ev = sess.locator.evaluate(40)
         ft = sorted(t for t in ev["found_t"].values() if t is not None)
@@ -560,7 +581,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                    last_find=ft[-1] if ft else float("nan"))
     log.info("2D 시뮬 끝 [%s seed %d]: %.0f초 (실제 %.0f초), %s, 막힌 이동 %d번, 물체 접촉 %d번 (로봇이 다가감 %d), 물체 최소 간격 %.2f m\n%s\n"
              "탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
-             local, seed, sim.t, wall, ("탐색 완료" if ex.end == "done" else "중단 (막힘)") if ex.finished else "시간 끝",
+             local, seed, sim.t, wall, ("출발점 복귀 (" + str(ex.rth_reason) + ")" if ex.mode == "home" else "탐색 완료" if ex.end == "done" else "중단 (막힘)") if ex.finished else "시간 끝",
              sim.collisions, sim.contacts,
              sim.contacts_moving, sim.min_agent_gap, sess.summary(),
              100 * coverage(sess.maps["gt"], world), 100 * coverage(sess.maps["slam"], world))
@@ -604,9 +625,13 @@ if __name__ == "__main__":
                     help="궤도 슬립 모델 + IMU, 미끄러운 구역 N개 (기본 6, 0 = 구역 없음)")
     ap.add_argument("--ekf", action="store_true", help="엔코더 + 자이로 EKF 예측을 스캔 정합에 (--slip과 같이)")
     ap.add_argument("--verify", action="store_true", help="확인할 때 바라보는 동안 잡힌 비율로 판정, 낮으면 그 자리 확정 기준 두 배 (--check와 같이)")
+    ap.add_argument("--rth", action="store_true", help="출발점 복귀 (모든 생존자 확정 / 시간 한도 / 탐색 끝)")
+    ap.add_argument("--mission-time", type=float, default=None, help="임무 시간 한도 (초, --rth와 같이)")
+    ap.add_argument("--expected", type=int, default=None, help="신고된 요구조자 수 (기본: --people이면 실제 인원)")
     a = ap.parse_args()
     setup_logging("INFO")
     if a.compare:
         compare(a.seeds, a.seconds, not a.no_agents)
     else:
-        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth, people=a.people, check=a.check, verify=a.verify, slip=a.slip, ekf=a.ekf)
+        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth, people=a.people, check=a.check, verify=a.verify, slip=a.slip, ekf=a.ekf,
+            rth=a.rth, mission_time=a.mission_time, expected=a.expected)

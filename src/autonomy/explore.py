@@ -17,6 +17,11 @@
       check_timeout이 지나거나, 못 가면 끝내고 경계 탐색을 이어 감. 한 번 확인한 위치는 다시 안 감.
       (2026-12-06 Unity: 놓친 2명 중 1명이 지나가며 관측 28번만 쌓여 확정 40번에 못 미침)
     - 깊이 카메라(depth.py)가 있으면 낮은 장애물 칸(low_pts)을 부딪힌 곳(bumps)처럼 플래너·DWA에 장애물로 준다 (부딪히기 전에 피함)
+    - 출발점 복귀 (rth=True): 아래 셋 중 하나가 되면 경계 탐색을 멈추고 출발점(첫 스캔 정합 위치)으로 돌아옴 → 도착하면 정지 (mode "home").
+        all_found: 확정한 생존자 수 ≥ expected_survivors (임무 정보로 받은 신고 인원 — 정답 위치는 안 씀)
+        time: 경과 시간 + 복귀 예상 시간(경로 길이 / rth_speed × rth_margin + rth_buffer) ≥ mission_time
+        explored: 경계 탐색이 끝남 (done / blocked)
+      복귀 중 막힘·끼임 처리는 탐색과 같고, 블랙리스트 대신 경로만 다시 계획 (부딪힌 곳은 장애물로 남음).
     - 갈 경계가 계속 없으면 정지 (end = "done": 남은 경계 없음 = 탐색 완료, "blocked": 남은 경계 중 실패로 포기한 것이 있음 = 막힘).
       끝나도 정지 명령만 보내고 제어는 반납하지 않음 — 반납하면 정답 지도(NavGrid)를 쓰는 Unity 자체 탐색이 이어서 움직여
       주행 결과가 섞임 (2026-12-06 결정). 반납(drive off)은 노드가 끝날 때(stop)만
@@ -97,6 +102,26 @@ class Explorer:
         self.check: dict | None = None           # 진행 중인 확인: xy, t0, phase("go"/"look"), t_look
         self._checked: list[np.ndarray] = []     # 확인을 끝낸 위치 (결과와 무관하게 다시 안 감)
         self._t_check_plan = -1e9
+        # 출발점 복귀 (Return-to-Home)
+        self.rth = False
+        self.mission_time: float | None = None   # 임무 시간 한도 (초, 첫 스캔부터). None = 시간 조건 없음
+        self.expected_survivors: int | None = None   # 신고된 요구조자 수 (임무 정보). None = 인원 조건 없음
+        self.rth_speed = 0.4                     # 복귀 시간 추정용 평균 속도 (m/s) — 처음 30초만. 그 뒤로는 지금까지 실제 평균 속도 (회전·회피 포함)
+        self.home_done_r = 2.5                   # 출발점 근처 경로 끝(plan_to가 고른 주행 가능 칸)에 도착했으면 이 거리 안이면 도착으로 봄
+        self.rth_margin, self.rth_buffer = 1.3, 20.0
+        self.rth_eta_every = 5.0                 # 복귀 예상 시간을 다시 재는 주기 (초, Dijkstra 한 번)
+        self.rth_merge_r = 4.0                   # 생존자 수를 셀 때 이 거리(m) 안 확정 군집은 한 사람 (localize.suspects의 sep과 같음)
+        self.home_r = 1.0                        # 출발점 이 거리(m) 안이면 도착
+        self.home: np.ndarray | None = None
+        self.mode = "explore"                    # explore → return → home
+        self.rth_reason: str | None = None       # all_found / time / explored
+        self.home_eta: float | None = None       # 최근 복귀 예상 시간 (초)
+        self._t_eta = -1e9
+        self._t_start: float | None = None
+        self._odo, self._last_xy = 0.0, None     # 스캔 정합 위치로 잰 주행 거리 (평균 속도 추정용)
+        self._t_return: float | None = None
+        self._t_noplan: float | None = None
+        self.stats.update(rth_replans=0, rth_noplan=0)
 
     def stop(self) -> None:
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -116,6 +141,12 @@ class Explorer:
                 self.planner.blacklist.clear()
                 self._t_clear = now
                 self._no_goal = 0
+                return
+            if self._no_goal >= 3 and self.rth and self.mode == "explore":
+                self.end = "done" if plan.explored else "blocked"
+                self.stats["end_blocked"] = int(self.end == "blocked")
+                log.info("경계 탐색 %s: %s", "완료" if self.end == "done" else "중단 (막힘)", plan.reason)
+                self._start_return(now, "explored")
                 return
             if self._no_goal >= 3 and not self.finished:
                 # 끝내는 동작은 같지만 이유를 구분: 남은 경계가 없음(done) vs 남은 경계 중 실패로 포기한 것이 있음(blocked).
@@ -224,6 +255,84 @@ class Explorer:
             c["t_look"] = now                    # 다 돌고 나서부터 시간을 잼
         return self._send(Command(0.0, ang))
 
+    # ── 출발점 복귀 ──
+    def _update_eta(self, grid, pose, now) -> None:
+        if now - self._t_eta < self.rth_eta_every:
+            return
+        self._t_eta = now
+        p = self.planner.plan_to(grid, pose, self.home)
+        length = p.goal.dist if p.goal is not None else float(np.hypot(*(pose[:2] - self.home))) * 1.5   # 경로 없으면 직선의 1.5배로 어림
+        el = now - self._t_start
+        v = max(self._odo / el, 0.2) if el > 30.0 else self.rth_speed
+        self.home_eta = length / v * self.rth_margin + self.rth_buffer
+
+    def _count_people(self, confirmed: np.ndarray) -> int:
+        """확정 군집을 rth_merge_r m 안끼리 한 사람으로 묶어 센 수. 한 사람의 관측이 군집 여러 개로 나뉘어 각각 확정되는 일이 있음
+        (2026-12-07 sim2d: 거짓 확정 0인데 확정 군집 8개 = 실제 4~6명 → 일찍 복귀)."""
+        reps: list[np.ndarray] = []
+        for c in np.asarray(confirmed, float).reshape(-1, 2):
+            if not any(np.hypot(*(c - r)) <= self.rth_merge_r for r in reps):
+                reps.append(c)
+        return len(reps)
+
+    def _rth_trigger(self, grid, pose, now, confirmed) -> str | None:
+        if self.expected_survivors is not None and confirmed is not None and self._count_people(confirmed) >= self.expected_survivors:
+            return "all_found"
+        if self.mission_time is not None:
+            self._update_eta(grid, pose, now)
+            if now - self._t_start + self.home_eta >= self.mission_time:
+                return "time"
+        return None
+
+    def _start_return(self, now: float, reason: str) -> None:
+        if self.check is not None and reason != "explored":
+            self._end_check(now, False, "복귀 시작")
+        self.mode, self.rth_reason, self._t_return = "return", reason, now
+        self.plan = None
+        self.follower.set_path([])
+        self._t_plan = -1e9
+        self._stall = (None, now)
+        log.info("출발점 복귀 시작 (%s): 경과 %.0f초, 예상 복귀 %s초", {"all_found": "생존자 모두 확정", "time": "시간 한도",
+                 "explored": "탐색 끝"}[reason], now - self._t_start, f"{self.home_eta:.0f}" if self.home_eta is not None else "-")
+
+    def _return_step(self, grid, pose, scan, now, tracks, bumps) -> Command:
+        d = float(np.hypot(*(pose[:2] - self.home)))
+        if d < self.home_r or (getattr(self, "_home_end", False) and d < self.home_done_r):
+            self.mode, self.finished = "home", True
+            log.info("출발점 도착: 복귀 %.0f초 (전체 %.0f초), 남은 거리 %.2f m", now - self._t_return, now - self._t_start, d)
+            self.last_cmd = Command(0.0, 0.0, done=True)
+            self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
+            return self.last_cmd
+        if self.plan is None or self.plan.goal is None or now - self._t_plan > self.replan_every:
+            self._t_plan = now
+            p = self.planner.plan_to(grid, pose, self.home)
+            self.stats["rth_replans"] += 1
+            if p.goal is None:
+                self.stats["rth_noplan"] += 1
+                if self._t_noplan is None:
+                    self._t_noplan = now
+                    log.info("복귀 경로 없음: %s", p.reason)
+                self.plan = None
+                self.follower.set_path([])
+                return self._send(Command(0.0, 0.0))
+            self._t_noplan = None
+            self.plan = p
+            self.follower.set_path(p.path)
+        cmd = self.follower.step(pose, scan, tracks, bumps)
+        if cmd.done:                             # 경로 끝 = 출발점에서 가장 가까운 주행 가능 칸 (출발점 칸이 벽 부풀림 안일 수 있음)
+            self._home_end = True
+            return self._return_step(grid, pose, scan, now, tracks, bumps) if d < self.home_done_r else self._send(Command(0.0, 0.0))
+        if cmd.blocked and not cmd.dynamic:
+            if self._t_block is None:
+                self._t_block = now
+            elif now - self._t_block > self.block_replan:
+                self._t_block = None
+                self.stats["blocked_replans"] += 1
+                self.plan = None
+        else:
+            self._t_block = None
+        return self._send(cmd)
+
     def _send(self, cmd: Command) -> Command:
         self.last_cmd = cmd
         self.send({"type": "cmd_vel", "lin": round(cmd.lin, 3), "ang": round(cmd.ang, 3)})
@@ -232,6 +341,11 @@ class Explorer:
     def _fail_goal(self, now: float, why: str) -> None:
         if self.check is not None:               # 확인하러 가다가 막힘·진척 없음 → 확인만 끝내고 경계는 블랙리스트하지 않음
             self._end_check(now, False, why)
+            return
+        if self.mode == "return":                # 출발점은 블랙리스트하지 않음: 경로만 다시 (부딪힌 곳은 이미 장애물로 표시됨)
+            log.info("복귀 경로 다시 계획 (%s)", why)
+            self.plan = None
+            self.follower.set_path([])
             return
         if self.plan is not None and self.plan.goal is not None:
             self.planner.add_blacklist(self.plan.goal.xy, now)
@@ -266,7 +380,16 @@ class Explorer:
     def step(self, grid, pose: np.ndarray, scan, now: float, low_pts: np.ndarray | None = None,
              suspects: np.ndarray | None = None, confirmed: np.ndarray | None = None) -> Command:
         """suspects/confirmed: 생존자 의심·확정 위치 (Locator.suspects, 정답 아님). 없으면 경계 탐색만."""
-        if self.finished and self.check is None:
+        if self.home is None:
+            self.home, self._t_start = pose[:2].copy(), now
+        if self._last_xy is not None:
+            self._odo += float(np.hypot(*(pose[:2] - self._last_xy)))
+        self._last_xy = pose[:2].copy()
+        if self.rth and self.mode == "explore":
+            why = self._rth_trigger(grid, pose, now, confirmed)
+            if why:
+                self._start_return(now, why)
+        if self.finished and self.check is None and self.mode != "home":
             self._start_check(pose, now, suspects)     # 탐색이 끝나도 확인할 의심 위치가 남았으면 확인
         if self.finished and self.check is None:
             self.last_cmd = Command(0.0, 0.0, done=True)
@@ -384,10 +507,12 @@ class Explorer:
             self.send({"type": "cmd_vel", "lin": round(self.last_cmd.lin, 3), "ang": round(self.last_cmd.ang, 3)})
             return self.last_cmd
 
-        if self.check is None:
-            self._start_check(pose, now, suspects)
+        if self.check is None and (self.mode == "explore" or self.rth_reason == "explored"):
+            self._start_check(pose, now, suspects)     # 복귀 중엔 탐색이 끝나서 돌아오는 경우만 남은 의심 위치 확인
         if self.check is not None:
             return self._check_step(grid, pose, scan, now, tracks, bumps, suspects, confirmed)
+        if self.mode == "return":
+            return self._return_step(grid, pose, scan, now, tracks, bumps)
 
         need = (self.plan is None or self.plan.goal is None or now - self._t_plan > self.replan_every)
         if self.plan is not None and self.plan.goal is not None and now - self._t_goal > self.goal_timeout:

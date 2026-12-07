@@ -26,8 +26,10 @@ log = logging.getLogger("sar_vision.autonomy")
 
 class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
-                 png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False):
+                 png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
+                 mission_time: float | None = None, expected_survivors: int | None = None):
         self.drive = drive
+        self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
         self.ekf = ekf
         self.local = local
         self.survivor_check = survivor_check
@@ -77,6 +79,10 @@ class AutonomyNode:
             self.explorer.survivors = self.session.locator.map       # 생존자 확인 판정용 (check_enabled·verify가 켜졌을 때만 씀)
             self.explorer.check_enabled = self.survivor_check in ("check", "verify")
             self.explorer.verify = self.survivor_check == "verify"
+            self.explorer.rth, self.explorer.mission_time = self.rth, self.mission_time
+            self.explorer.expected_survivors = self.expected_survivors
+            if self.rth:
+                log.info("출발점 복귀 켬: 시간 한도 %s초, 신고 인원 %s명", self.mission_time or "-", self.expected_survivors or "-")
             log.info("경계 탐색 운전 시작: 스캔 정합 지도로 목표를 정해 로봇을 직접 운전 (지역 회피 %s)", self.local)
         if self.record:
             self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")

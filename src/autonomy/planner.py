@@ -216,6 +216,32 @@ class FrontierPlanner:
                 return Plan(Frontier((gx, gy), xy, 0, dm, dm), path)
         return Plan(None, reason="보이는 자리 없음")
 
+    def plan_to(self, grid: OccupancyGrid, pose: np.ndarray, target: np.ndarray, r: float = 1.5) -> Plan:
+        """target(출발점 등)으로 가는 계획. target 칸이 부풀린 장애물 안이면 r m 안에서 target에 가장 가까운 주행 가능 칸으로.
+        goal.dist = 경로 길이 (m, 장애물 근처 벌점 뺀 실제 거리 아님: 벌점 포함 비용은 goal.cost)."""
+        trav = self.traversable(grid)
+        rc = tuple(int(v) for v in grid.to_cell(pose[:2]))
+        if not grid.in_bounds(np.array(rc)):
+            return Plan(None, reason="로봇이 지도 밖")
+        start = rc if trav[rc[1], rc[0]] else self._nearest_trav(trav, rc)
+        if start is None:
+            return Plan(None, reason="로봇 주변에 주행 가능 칸 없음")
+        dist, parent = self.dijkstra(trav, start, self.penalty)
+        ys, xs = np.mgrid[0:grid.h, 0:grid.w]
+        cx = grid.origin[0] + (xs + 0.5) * grid.cell
+        cy = grid.origin[1] + (ys + 0.5) * grid.cell
+        rt = np.hypot(cx - target[0], cy - target[1])
+        near = np.isfinite(dist) & (rt <= r)
+        if not near.any():
+            return Plan(None, reason="목표까지 경로 없음")
+        j = int(np.argmin(np.where(near, rt, np.inf)))          # 갈 수 있는 칸 중 target에 가장 가까운 칸
+        gy, gx = divmod(j, grid.w)
+        cells = self._path(parent, (gx, gy), grid)
+        length = float(sum(np.hypot(*(b - a)) for a, b in zip(cells, cells[1:])))
+        path = self._smooth(cells, trav & (self.penalty <= 0.5), grid)
+        xy = np.array([cx[gy, gx], cy[gy, gx]])
+        return Plan(Frontier((gx, gy), xy, 0, length, float(dist[gy, gx]) * grid.cell), path)
+
     def _path(self, parent: np.ndarray, goal: tuple[int, int], grid: OccupancyGrid) -> list[np.ndarray]:
         w = grid.w
         cells = []
