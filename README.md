@@ -177,7 +177,7 @@ sar_vision/
 
 ```
 [ Unity 3D (재난 환경 & 탱크형 로봇) ]
-       │  (ROS-TCP-Connector / Endpoint)
+       │  (TCP 5005 → unity_bridge_node)
        ├──► /wheel/odom      (nav_msgs/Odometry)      ──┐
        ├──► /imu/data        (sensor_msgs/Imu)        ──┼─► [ 1. ekf_localization_node ]
        │                                                │          │ (/odometry/filtered)
