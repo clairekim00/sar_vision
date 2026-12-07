@@ -1,6 +1,6 @@
 # reports/
 
-- `PORTFOLIO_SUMMARY.md`: 프로젝트 결과 한 장 요약 (처음 읽을 문서, 대문자 이름)
+- 프로젝트 결과 요약은 저장소 [README.md](../README.md) 앞부분에 있다 (12-07에 PORTFOLIO_SUMMARY.md를 합침)
 - `YYYY-MM-DD_주제.md`: 날짜별 실험·평가 보고서와 사례 정리
   - `2026-12-02_detection_model_eval.md`: 탐지 모델 평가
   - `2026-12-06_wedging_case_study.md`: 문 앞 끼임 원인 두 개와 "완료" 기준을 고친 과정
