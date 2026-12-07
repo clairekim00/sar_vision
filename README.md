@@ -1,3 +1,30 @@
+> 아래는 **목표 구조 (ROS 2 전환 진행 중)** 입니다. 현재 구현은 Unity ↔ Python TCP 직접 연결이며 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 있습니다.
+
+```
+[ Unity 3D (재난 환경 & 탱크형 로봇) ]
+       │  (ROS-TCP-Connector / Endpoint)
+       ├──► /wheel/odom      (nav_msgs/Odometry)      ──┐
+       ├──► /imu/data        (sensor_msgs/Imu)        ──┼─► [ 1. ekf_localization_node ]
+       │                                                │          │ (/odometry/filtered)
+       │                                                │          ▼
+       ├──► /scan            (sensor_msgs/LaserScan)  ──┼─► [ 2. custom_slam_node (직접 구현 스캔정합) ]
+       │                                                │          │ (/map, TF: map -> odom)
+       │                                                │          ▼
+       │                                                ├─► [ 3. mission_manager_node (FSM 상태제어) ]
+       │                                                │          │ (/goal_pose, /mission_state)
+       │                                                │          ▼
+       │                                                ├─► [ 4. custom_planner_node (Explore + Global) ]
+       │                                                │          │ (/global_path)
+       │                                                │          ▼
+       │                                                └─► [ 5. custom_dwa_node (궤도 특화 제어 + 탈출) ]
+       │                                                           │
+       │◄── /cmd_vel         (geometry_msgs/Twist)    ◄──────────┘
+       │
+       ├──► /camera/image_raw (sensor_msgs/Image)     ──┐
+       └──► /camera/depth     (sensor_msgs/Image)     ──┴─► [ 6. victim_detector_node (YOLO + TF2) ]
+                                                                   │ (/victim_pose -> mission_manager & RViz2)
+```
+
 # SAR Vision
 
 YOLO 기반 수색·구조(SAR) 인명 탐지 시스템입니다.
