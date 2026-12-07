@@ -32,7 +32,7 @@ python tools/eval_mission.py <녹화>                  # 임무 지표: 생존�
 - **기록**: 시도·결과(성공·실패 모두)는 짧게 `docs/worklog/autonomy.md`(자율주행)에 쓴다. 탐지·오탐 기록은 `docs/worklog/detection.md`. 지난 날짜는 같은 폴더의 날짜별 파일로 옮긴다. 큰 파일이니 통째로 읽지 말고 필요한 날짜 섹션만 읽는다.
 - **수치 주장**: 숫자와 로그로 확인한 것만 적는다. "탐색 완료"는 탐색률과 같이 본다 (일찍 끝낸 실행이 있다).
 - **푸시**: PR 없이 작업이 끝날 때마다 main에 바로 커밋·푸시한다 (2026-12-07부터).
-- **커밋·PR 문구**: 커밋 끝에 `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`, PR 본문 끝에 `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
+- **커밋·PR 문구**: 커밋 끝에 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, PR 본문 끝에 `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - 긴 평가·시뮬레이션은 `tools/bg.sh NAME 명령...`으로 백그라운드에 돌리고, 끝난 뒤 `.bg/NAME.summary`만 읽는다. 중간에 반복해서 확인하지 않는다.
 - 이미 정리된 결론은 `docs/FINDINGS.md`에 있다. 같은 것을 다시 조사하지 않고, 새로 확정된 결론은 거기에 한 줄 추가한다.
 - 슬래시 명령: `/start` (하루 시작), `/investigate 문제` (조사만, 코드 수정 없음), `/wrapup` (worklog 확인·커밋·PR).
