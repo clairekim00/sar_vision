@@ -21,6 +21,7 @@ from .metrics import MapScore, coverage, pose_error, score_map
 from .sensors import DepthFrame, Dets, FrameMeta, GtGrid, GtLow, GtPeople, Scan
 from .localize import Locator
 from .loop import LoopCloser
+from .ekf import Ekf2D, EkfParams, FusedOdom
 from .slam import ScanMatcher, compose, relative
 
 log = logging.getLogger("sar_vision.autonomy")
@@ -33,8 +34,14 @@ class MappingSession:
     POSES = ("gt", "odom", "slam")
 
     def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None, matcher_kwargs: dict | None = None,
-                 locator_kwargs: dict | None = None):
+                 locator_kwargs: dict | None = None, ekf: bool = False, ekf_params: EkfParams | None = None):
         self.cell = cell
+        # EKF (ekf.py): 엔코더 + 자이로로 예측한 위치를 스캔 정합의 시작 위치로, 정합 결과로 보정. IMU 샘플이 와야 동작
+        self.use_ekf = ekf and slam
+        self.ekf_params = ekf_params
+        self.ekf: Ekf2D | None = None
+        self.fused: FusedOdom | None = None                    # 엔코더 + 자이로 적분만 (기준선, 평가용)
+        self._imu_t: float | None = None
         self.use_loop = loop and slam
         self.loop_params = loop_params
         self.matcher_kwargs = matcher_kwargs or {}
@@ -100,7 +107,8 @@ class MappingSession:
             return None
         return self.low.points(self.maps.get("slam") or self.maps.get("odom"))
 
-    def on_scan(self, s: Scan) -> None:
+    def on_scan(self, s: Scan, imu: list[tuple[float, float, float]] | None = None) -> None:
+        """imu: 지난 스캔 뒤의 IMU 샘플 [(t, gyro_z, acc_x)] — 주면 EKF·FusedOdom이 동작."""
         if not self.maps:
             (x0, y0), (x1, y1) = DEFAULT_AREA
             self._make_maps((x0, y0), (x1 - x0, y1 - y0))
@@ -113,13 +121,35 @@ class MappingSession:
             if self.matcher is not None:
                 self.matcher.start_pose = s.gt.copy()
         self.pose = {"gt": s.gt, "odom": compose(self.origin[0], relative(self.origin[1], s.odom))}
+        prior = None
+        if imu is not None:
+            gyro = self._gyro(imu)
+            if self.fused is None:
+                self.fused = FusedOdom(self.pose["odom"])
+                if self.use_ekf:
+                    self.ekf = Ekf2D(self.pose["odom"], self.ekf_params)
+            elif self.last is not None:
+                d = relative(self.last.odom, s.odom)
+                self.fused.step(d, gyro)
+                if self.ekf is not None:
+                    self.ekf.predict(d, gyro)
+                    prior = self.ekf.pose
+            self.pose["fused"] = self.fused.pose.copy()
         if self.matcher is not None:
-            self.pose["slam"] = self.matcher.update(s)
+            self.pose["slam"] = self.matcher.update(s, prior)
+            if self.ekf is not None and prior is not None:
+                if self.matcher.last is not None and self.matcher.last.matched:
+                    self.ekf.update(self.pose["slam"])           # 바이어스 추정 (정합 위치 vs 자이로 적분 차이)
+                # 위치는 늘 정합 결과에 맞춤: EKF가 위치를 따로 들고 있으면 정합과 게이트 밖으로 벌어진 뒤
+                # 보정이 계속 거부돼 돌아오지 못함 (12-07 zones seed 0: 거부 220번, 위치 오차 3.5 m)
+                self.ekf.reset_pose(self.pose["slam"])
             if self.closer is not None:
                 self.closer.step(s)
                 if self.closer.just_closed:
                     self._rebuild_slam_map()
                     self.pose["slam"] = self.matcher.pose.copy()
+                    if self.ekf is not None:
+                        self.ekf.reset_pose(self.pose["slam"])
         self._hist.append((s.seq, self.pose.get("slam", self.pose["odom"]).copy()))
         for k, g in self.maps.items():
             p = self.pose[k]
@@ -136,6 +166,15 @@ class MappingSession:
             self.timeline.append((s.t, self.distance, coverage(self.maps["gt"], self.gt_grid)))
         self.last = s
         self.scans += 1
+
+    def _gyro(self, imu) -> list[tuple[float, float]]:
+        """[(t, g, acc)] → [(g, dt)]. dt는 앞 샘플과의 시각 차 (첫 샘플은 다음 간격과 같다고 봄)."""
+        out = []
+        for t, g, _ in imu:
+            if self._imu_t is not None:
+                out.append((g, t - self._imu_t))
+            self._imu_t = t
+        return out
 
     def _make_maps(self, origin, size) -> None:
         self.maps = {k: OccupancyGrid(origin, size, self.cell) for k in self.poses_used}

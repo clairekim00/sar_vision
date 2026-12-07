@@ -140,12 +140,16 @@ class ScanMatcher:
         return v[:, 1] if np.sqrt(w[1]) >= self.degen_spread else None
 
     # ── 한 스캔 처리 ──
-    def update(self, s: Scan) -> np.ndarray:
+    def update(self, s: Scan, prior: np.ndarray | None = None) -> np.ndarray:
+        """prior: 예측 위치를 밖에서 줌 (EKF). None이면 주행 기록 차이로 예측."""
         if self.pose is None:                    # 시작 위치는 주행 기록과 같음 (지도 원점을 정하는 기준)
             self.pose = (s.odom if self.start_pose is None else self.start_pose).copy()
+        elif prior is not None:
+            self.pose = np.array(prior, float)
         else:
             self.pose = compose(self.pose, relative(self._odom_prev, s.odom))
         self._odom_prev = s.odom.copy()
+        self.last = None                         # 이번 스캔에서 정합을 안 했으면 None (지도 점이 아직 적음)
         pts = self._endpoints(s)
 
         if self.n_points >= self.min_points and len(pts) >= 20:

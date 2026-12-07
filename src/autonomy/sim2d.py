@@ -6,6 +6,8 @@
 
     python -m src.autonomy.sim2d --seconds 900                    # 결과: logs/autonomy/sim2d.png
     python -m src.autonomy.sim2d --compare --seeds 0 1 2          # pp(2단계) vs dwa(3단계), 움직이는 물체 있음
+    python -m src.autonomy.sim2d --people [--check]               # 조난자·카메라 탐지 모델, 생존자 확인 동작 켜기
+    python -m src.autonomy.sim2d --slip [N]                       # 궤도형 슬립 모델 + 미끄러운 구역 + IMU (오도메트리·자이로 오차 측정)
 """
 
 from __future__ import annotations
@@ -22,8 +24,9 @@ from . import viz
 from .explore import Explorer
 from .mapping import MappingSession
 from .depth import camera_rays
-from .metrics import coverage
-from .sensors import DepthFrame, GtGrid, GtLow, Scan
+from .metrics import coverage, pose_error
+from .sensors import DepthFrame, GtGrid, GtLow, GtPeople, Scan
+from .slam import compose
 
 log = logging.getLogger("sar_vision.autonomy")
 
@@ -82,6 +85,78 @@ def make_low_debris(world: GtGrid, n: int = 14, seed: int = 0, keep_out=((8.0, 8
     return low
 
 
+
+def make_slip_zones(world: GtGrid, n: int = 6, seed: int = 0, keep_out=((8.0, 8.0), 3.0)) -> np.ndarray:
+    """미끄러운 바닥 구역 (물·진흙·먼지 덮인 콘크리트): (h, w) bool, world와 같은 칸. 3~6 m 사각형 n개 (바닥에만 의미 있음)."""
+    rng = np.random.default_rng(seed + 500)           # 세계 난수와 분리
+    zone = np.zeros(world.occ.shape, bool)
+    cell = world.cell
+    size_m = world.occ.shape[0] * cell
+    placed = 0
+    while placed < n:
+        x, y = rng.uniform(3, size_m - 8, 2)
+        w, d = rng.uniform(3.0, 6.0, 2)
+        cx, cy = keep_out[0]
+        if np.hypot(np.clip(cx, x, x + w) - cx, np.clip(cy, y, y + d) - cy) < keep_out[1]:
+            continue
+        zone[int(y / cell):int((y + d) / cell) + 1, int(x / cell):int((x + w) / cell) + 1] = True
+        placed += 1
+    return zone
+
+
+class TrackSlip:
+    """궤도형(스키드 스티어) 슬립 모델. 엔코더(궤도 회전)가 말하는 움직임과 실제 차체 움직임의 차이.
+
+    오도메트리는 보통 바닥에 맞춰 보정됐다고 본다 (보통 바닥에서 평균 슬립 0 = 보정값에 흡수).
+        실제 전진 v = v_cmd·(1 − s),  실제 회전 ω = ω_cmd·η
+        s, η는 OU 과정(시간 상수 tau초)으로 천천히 변함 — 같은 동작 동안 비슷한 방향으로 미끄러져 오차가 쌓임
+        제자리 회전일수록(p = 회전 성분 / 전체 궤도 속도) η의 흔들림이 커짐 (궤도 옆 미끄러짐이 커서 회전량이 들쭉날쭉)
+        미끄러운 구역: s 평균 0.25, η 평균 0.7 — 엔코더는 실제보다 더 가고 더 돈 것으로 기록
+        막힘(벽·잔해): 차체는 안 움직이지만 궤도는 헛돌아 엔코더는 명령만큼 움직인 것으로 기록
+    수치는 오차를 재현하기 위한 모델링 가정이다 (실측값 아님)."""
+
+    TRACK = 0.8                                       # 궤도 중심 간격 (m), 차체 폭 1.0 m
+    SURF = {False: dict(s=0.0, s_sd=0.03, eta=1.0, eta_sd=0.04, eta_pivot_sd=0.10),
+            True: dict(s=0.25, s_sd=0.10, eta=0.7, eta_sd=0.10, eta_pivot_sd=0.15)}
+
+    def __init__(self, rng: np.random.Generator, tau: float = 2.0):
+        self.rng, self.tau = rng, tau
+        self.zs = 0.0                                 # 표준정규 OU 상태 (전진 슬립, 회전 효율)
+        self.ze = 0.0
+
+    def step(self, lin: float, ang: float, dt: float, slippery: bool) -> tuple[float, float]:
+        """명령 (lin, ang) → 실제 (lin, ang)."""
+        a = math.exp(-dt / self.tau)
+        k = math.sqrt(1 - a * a)
+        self.zs = a * self.zs + k * float(self.rng.normal())
+        self.ze = a * self.ze + k * float(self.rng.normal())
+        c = self.SURF[slippery]
+        rot = abs(ang) * self.TRACK / 2
+        p = rot / (abs(lin) + rot) if (abs(lin) + rot) > 1e-6 else 0.0
+        s = float(np.clip(c["s"] + c["s_sd"] * self.zs, -0.05, 0.6))
+        eta = float(np.clip(c["eta"] + (c["eta_sd"] + c["eta_pivot_sd"] * p) * self.ze, 0.3, 1.2))
+        return lin * (1 - s), ang * eta
+
+
+class Imu:
+    """MEMS IMU (2D): 자이로 z(rad/s) + 앞 방향 가속도(m/s²). 자이로 바이어스는 랜덤 워크.
+    수치(가정, 보급형 MEMS): 자이로 노이즈 0.004 rad/s(샘플당, 20 Hz), 처음 바이어스 ±0.0003 rad/s(정지 보정 뒤 남는 값, 약 60°/h),
+    바이어스 랜덤 워크 2e-5 rad/s/√s, 가속도 노이즈 0.05 m/s²."""
+
+    def __init__(self, rng: np.random.Generator, gyro_sd=0.004, bias0=0.0003, bias_rw=2e-5, acc_sd=0.05):
+        self.rng = rng
+        self.gyro_sd, self.bias_rw, self.acc_sd = gyro_sd, bias_rw, acc_sd
+        self.bias = float(rng.uniform(-bias0, bias0))
+        self.v_prev = 0.0
+        self.buf: list[tuple[float, float, float]] = []   # (t, gyro_z, acc_x), sim.imu()가 꺼내감
+
+    def sample(self, t: float, w_true: float, v_true: float, dt: float) -> None:
+        self.bias += self.bias_rw * math.sqrt(dt) * float(self.rng.normal())
+        g = w_true + self.bias + self.gyro_sd * float(self.rng.normal())
+        acc = (v_true - self.v_prev) / dt + self.acc_sd * float(self.rng.normal())
+        self.v_prev = v_true
+        self.buf.append((t, g, acc))
+
 class Agent:
     """두 지점 사이를 오가는 원 (사람 반경 0.35 m, 차량 1.1 m). 끝에서 pause초 쉰다."""
 
@@ -126,12 +201,46 @@ def make_agents() -> list[Agent]:
     ]
 
 
+def make_people(world: GtGrid, n: int = 8, n_false: int = 8, seed: int = 0, start=(8.0, 8.0)) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """조난자 n명과 '사람처럼 보이는 잔해'(거짓 탐지 원인) n_false개를 빈 칸에 둔다 (벽·기둥에서 0.6 m 이상, 시작점에서 6 m 이상).
+    돌려줌: (위치 (n+n_false, 2), 탐지 배율 (사람마다 다르게 0.4~1.0, 거짓은 0.2), 진짜 여부)."""
+    rng = np.random.default_rng(seed + 200)           # 세계·낮은 잔해 난수와 분리 — 사람을 켜도 기존 배치·주행은 그대로
+    occ = world.occ.astype(bool)
+    pad = int(0.6 / world.cell)
+    size_m = occ.shape[0] * world.cell
+    pts, gain = [], []
+    while len(pts) < n + n_false:
+        x, y = rng.uniform(2, size_m - 2, 2)
+        a, b = int(x / world.cell), int(y / world.cell)
+        if occ[max(b - pad, 0):b + pad + 1, max(a - pad, 0):a + pad + 1].any() or np.hypot(x - start[0], y - start[1]) < 6.0:
+            continue
+        if any(np.hypot(x - q[0], y - q[1]) < 5.0 for q in pts):
+            continue
+        pts.append((x, y))
+        gain.append(rng.uniform(0.4, 1.0) if len(pts) <= n else 0.2)
+    real = np.arange(n + n_false) < n
+    return np.array(pts), np.array(gain), real
+
+
+# 사람 탐지 모델 (2026-12-06 Unity 녹화 1개에서 잼: 보이는 프레임 중 관측이 생긴 비율, 거리별)
+# 3 m 안은 Locator가 버림(박스가 잘림), 20 m 넘으면 거의 안 잡힘. 위치 오차는 거리와 무관하게 중앙값 약 1.2 m
+DET_P = ((3.0, 0.0), (12.0, 0.55), (20.0, 0.35), (25.0, 0.04))      # (이 거리 미만이면, 확률)
+CAM_HFOV = math.radians(102.0)
+OBS_SIGMA = 1.0                                                      # 축마다 (m): 2차원 오차 중앙값 ≈ 1.18 m
+
+
 class Sim2D:
     HALF_LEN, HALF_WID = 0.72, 0.5          # Unity RobotController.BodyHalf와 같은 차체 상자
 
     def __init__(self, world: GtGrid, start=(8.0, 8.0, 0.0), beams=360, rmax=30.0, seed=1,
-                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None, low=None):
+                 trans_noise=0.03, rot_noise_per_m=0.01, yaw_bias=0.002, range_noise=0.02, agents=None, low=None, people=None, slip=None):
         self.world = world
+        self.slip_zone = slip            # make_slip_zones 결과(bool 격자) 또는 None = 슬립 모델 끔 (기존 동작: 주행 기록 = 실제 이동 + 노이즈)
+        self.track = TrackSlip(np.random.default_rng(seed + 600)) if slip is not None else None
+        self.imu_dev = Imu(np.random.default_rng(seed + 700)) if slip is not None else None
+        self.slip_time = 0.0             # 미끄러운 구역에서 움직인 시간 (초)
+        self.people = people            # make_people 결과 또는 None
+        self.prng = np.random.default_rng(seed + 300)   # 사람 탐지 난수 (주행 노이즈 난수와 분리 — 사람을 켜도 주행은 그대로)
         self.low = low                  # (h, w) 낮은 잔해 높이 또는 None
         self.low_contacts = 0           # 낮은 잔해에 걸린 횟수 (걸리기 시작한 순간만 셈)
         self._on_low = False
@@ -212,6 +321,12 @@ class Sim2D:
                         self.contacts_moving += 1
             else:
                 self._touch.discard(i)
+        cmd_lin, cmd_ang = lin, ang
+        if self.track is not None:
+            slippery = self.on_slip(self.pose)
+            if slippery and (lin or ang):
+                self.slip_time += dt
+            lin, ang = self.track.step(lin, ang, dt, slippery)      # 실제 움직임 (명령보다 덜 가고 덜 돎)
         new = self.pose.copy()
         new[2] = (new[2] + ang * dt + np.pi) % (2 * np.pi) - np.pi
         new[:2] += lin * dt * np.array([math.cos(new[2]), math.sin(new[2])])
@@ -228,7 +343,13 @@ class Sim2D:
                 self.collisions_agent += 1
             moved, dth = 0.0, 0.0
         self._on_low = why == "low"
-        # 주행 기록: 실제 이동 + 노이즈 (LidarSensor.cs와 같은 모델)
+        if self.imu_dev is not None:
+            self.imu_dev.sample(self.t + dt, dth / dt, math.copysign(moved, lin) / dt, dt)
+        if self.track is not None:
+            # 엔코더: 궤도가 돈 만큼 (명령), 막혀도 헛돎. 보통 바닥에 맞춘 보정이라 슬립을 모름
+            moved, dth = abs(cmd_lin) * dt, cmd_ang * dt
+            lin = cmd_lin
+        # 주행 기록: 실제 이동 + 노이즈 (LidarSensor.cs와 같은 모델). 슬립 모델을 켜면 '실제 이동' 대신 엔코더 값
         sq = math.sqrt(moved)
         nf = moved * np.sign(lin) + self.rng.normal(0, self.tn * sq) if moved else 0.0
         nth = dth + (self.rng.normal(0, 0.03 * math.sqrt(abs(dth)) + self.rn * sq) + self.yb * moved if (moved or dth) else 0.0)
@@ -236,6 +357,20 @@ class Sim2D:
         self.odom[:2] += nf * np.array([math.cos(th), math.sin(th)])
         self.odom[2] = (self.odom[2] + nth + np.pi) % (2 * np.pi) - np.pi
         self.t += dt
+
+    def on_slip(self, p: np.ndarray) -> bool:
+        if self.slip_zone is None:
+            return False
+        i, j = int(p[1] / self.world.cell), int(p[0] / self.world.cell)
+        h, w = self.slip_zone.shape
+        return 0 <= i < h and 0 <= j < w and bool(self.slip_zone[i, j])
+
+    def imu(self) -> list[tuple[float, float, float]]:
+        """지난 호출 뒤 쌓인 IMU 샘플 (t, gyro_z, acc_x). 슬립 모델을 끄면 빈 목록."""
+        if self.imu_dev is None:
+            return []
+        out, self.imu_dev.buf = self.imu_dev.buf, []
+        return out
 
     # 깊이 카메라 (Unity DepthSensor.cs 기본값과 같음): 앞쪽 0.7 m, 바닥 위 0.45 m, 20° 숙임, 87°x58°, 최대 4 m, 48x24 화소
     DEPTH = dict(w=48, h=24, hfov=87.0, vfov=58.0, pitch=20.0, fwd=0.7, left=0.0, height=0.45, rmax=4.0)
@@ -259,6 +394,32 @@ class Sim2D:
         noisy = d + self.rng.normal(0.0, 0.002 + 0.0015 * d ** 2)                   # 거리가 멀수록 노이즈 (구조광·ToF 깊이 카메라 수준)
         d = np.where((d > 0) & (self.rng.random(d.shape) > 0.01), np.clip(noisy, 0.1, c["rmax"]), 0.0).astype(np.float32)
         return DepthFrame(self.seq, self.t, c["hfov"], c["vfov"], c["pitch"], c["fwd"], c["left"], c["height"], c["rmax"], d)
+
+    def detect_people(self) -> list[tuple[float, float, float, float]]:
+        """카메라 한 프레임의 사람 탐지: 로봇 기준 (앞 m, 왼쪽 m, 신뢰도, 거리). 정면 CAM_HFOV 안, 벽·기둥에 안 가리고, 거리별 확률.
+        실제처럼 위치에 오차가 있고, 사람처럼 보이는 잔해도 가끔 잡힘."""
+        if self.people is None:
+            return []
+        pts, gain, real = self.people
+        out = []
+        c, s_ = math.cos(self.pose[2]), math.sin(self.pose[2])
+        for p, g, rl in zip(pts, gain, real):
+            d = p - self.pose[:2]
+            r = float(np.hypot(*d))
+            if r >= DET_P[-1][0] or abs(math.remainder(math.atan2(d[1], d[0]) - self.pose[2], 2 * math.pi)) > CAM_HFOV / 2:
+                continue
+            prob = next((q for lim, q in DET_P if r < lim), 0.0) * g
+            if prob <= 0 or self.prng.random() >= prob:
+                continue
+            n = max(2, int(r / (self.world.cell * 0.5)))
+            seg = self.pose[:2] + d[None] * np.linspace(0, 1, n)[:, None] * max(r - 0.6, 0) / max(r, 1e-6)
+            if self.occupied(seg).any():
+                continue
+            o = d + self.prng.normal(0, OBS_SIGMA, 2)
+            fx, ly = c * o[0] + s_ * o[1], -s_ * o[0] + c * o[1]
+            conf = self.prng.uniform(0.4, 0.95) if rl else self.prng.uniform(0.35, 0.7)
+            out.append((float(fx), float(ly), float(conf), float(np.hypot(fx, ly))))
+        return out
 
     def gt_low(self) -> GtLow | None:
         if self.low is None:
@@ -291,27 +452,63 @@ class Sim2D:
 
 
 def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", agents: bool = True,
-        quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None) -> dict:
+        quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
+        people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
-    sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀."""
+    sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
+    slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
+    ekf: 엔코더 + 자이로 EKF 예측을 스캔 정합 시작 위치로 (slip과 같이, IMU가 있어야 함)."""
     world = make_world(seed=seed)
     sim = Sim2D(world, seed=(seed + 1) if sim_seed is None else sim_seed, agents=make_agents() if agents else None,
-                low=make_low_debris(world, low, seed) if low else None)
-    sess = MappingSession(cell=0.5, loop=loop)
+                low=make_low_debris(world, low, seed) if low else None,
+                people=make_people(world, seed=seed) if people else None,
+                slip=(make_slip_zones(world, slip, seed) if slip else np.zeros(world.occ.shape, bool)) if slip is not None else None)
+    if ekf and slip is None:
+        raise ValueError("ekf는 IMU가 필요하므로 slip과 같이 써야 함")
+    sess = MappingSession(cell=0.5, loop=loop, ekf=ekf)
     sess.on_gt_grid(world)
+    if people:
+        pts, _, real = sim.people
+        sess.locator.gt = GtPeople([f"P{i}" for i in range(int(real.sum()))], pts[real])     # 채점용 정답
     if depth and sim.low is not None:
         sess.on_gt_low(sim.gt_low())
     sent: list[dict] = []
     ex = Explorer(lambda m: sent.append(m) or True, local=local)
+    ex.check_enabled = check
+    ex.verify, ex.survivors = verify, sess.locator.map
     cmd = {"lin": 0.0, "ang": 0.0}
     dt, t0 = 0.1, time.perf_counter()
     timeline = []
-    while sim.t < seconds and not ex.finished:
+    fid = 0
+    sus = conf = None
+    perr = {"odom": [], "slam": [], "gyro": [], "fused": []}     # 스캔마다 (위치 오차 m, 방향 오차 도) — 시간 기준 (제자리 회전 구간도 포함)
+    gyro_yaw = None                                  # 자이로만 적분한 방향 (EKF 전 기준선)
+    while sim.t < seconds and not (ex.finished and ex.check is None):
         s = sim.scan()
-        sess.on_scan(s)
+        imu = sim.imu() if slip is not None else None
+        sess.on_scan(s, imu)
+        for k in ("odom", "slam", "fused"):
+            if k in sess.pose:
+                perr[k].append(pose_error(sess.pose[k], s.gt))
+        if slip is not None:
+            if gyro_yaw is None:
+                gyro_yaw = float(s.gt[2])            # 지도 기준과 같게 첫 방향만 맞춤 (MappingSession.origin과 같은 규칙)
+            else:
+                gyro_yaw += sum(g for _, g, _ in imu) * (dt / 2)
+            perr["gyro"].append((0.0, pose_error(np.array([0.0, 0.0, gyro_yaw]), np.array([0.0, 0.0, s.gt[2]]))[1]))
         if depth:
             sess.on_depth(sim.depth())
-        c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth else None)
+        if people:
+            for _ in range(2):                   # 카메라 약 20 fps (Unity 18 fps), 라이다 10 Hz
+                fid += 1
+                for fx, ly, cf, rg in sim.detect_people():
+                    m = compose(sess.pose["slam"], np.array([fx, ly, 0.0]))         # 실제처럼 스캔 정합 위치로 지도 좌표
+                    sess.locator.map.add(float(m[0]), float(m[1]), cf, rg, sim.t, fid)
+            sus, conf = sess.locator.map.suspects()
+        c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth else None,
+                    suspects=sus if check else None, confirmed=conf if check else None)
+        if check and ex.finished and ex.check is None:
+            ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, suspects=sus, confirmed=conf)   # 탐색이 끝나도 남은 의심 위치 확인
         cmd = {"lin": c.lin, "ang": c.ang}
         sess.overlay = ex
         for _ in range(2):                       # 라이다 10 Hz, 물리 20 Hz
@@ -328,6 +525,26 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
            "min_gap": sim.min_agent_gap, "low_contacts": sim.low_contacts,
            **({f"low_{k}": v for k, v in sess.low.score(sim.gt_low(), world).items()} if depth and sess.low is not None and sim.low is not None else {}),
            **ex.stats, **getattr(ex.follower, "stats", {})}
+    for k, v in perr.items():
+        if v:
+            a = np.array(v)
+            if k != "gyro":
+                res[f"{k}_rmse"] = float(np.sqrt((a[:, 0] ** 2).mean()))
+            res[f"{k}_yaw_rmse"] = float(np.sqrt((a[:, 1] ** 2).mean()))
+    if slip is not None:
+        res["slip_time"] = sim.slip_time
+        res["series"] = {k: [round(e[0], 3) for e in v] for k, v in perr.items() if v and k != "gyro"}   # 스캔마다 위치 오차 (그래프용)
+        if sess.ekf is not None:
+            res.update(ekf_updates=sess.ekf.stats["updates"], ekf_rejected=sess.ekf.stats["rejected"], ekf_bias=sess.ekf.bias)
+        log.info("슬립 모델%s: 미끄러운 구역 주행 %.0f초. 위치 RMSE 주행 기록 %.2f m / 엔코더+자이로 %.2f m / 스캔 정합 %.2f m, "
+                 "방향 RMSE 주행 기록 %.1f° / 엔코더+자이로 %.1f° / 스캔 정합 %.1f°", " + EKF" if ekf else "",
+                 sim.slip_time, res["odom_rmse"], res["fused_rmse"], res["slam_rmse"], res["odom_yaw_rmse"], res["fused_yaw_rmse"], res["slam_yaw_rmse"])
+    if people:
+        ev = sess.locator.evaluate(40)
+        ft = sorted(t for t in ev["found_t"].values() if t is not None)
+        res.update(people=ev["people"], found=len(ft), found_600=sum(t <= 600 for t in ft), false_conf=len(ev["false_t"]),
+                   mean_find=float(np.mean([min(t, seconds) if t is not None else seconds for t in ev["found_t"].values()])),
+                   last_find=ft[-1] if ft else float("nan"))
     log.info("2D 시뮬 끝 [%s seed %d]: %.0f초 (실제 %.0f초), %s, 막힌 이동 %d번, 물체 접촉 %d번 (로봇이 다가감 %d), 물체 최소 간격 %.2f m\n%s\n"
              "탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
              local, seed, sim.t, wall, ("탐색 완료" if ex.end == "done" else "중단 (막힘)") if ex.finished else "시간 끝",
@@ -368,9 +585,15 @@ if __name__ == "__main__":
     ap.add_argument("--low", type=int, default=0, help="라이다에 안 보이는 낮은 잔해 개수")
     ap.add_argument("--depth", action="store_true", help="깊이 카메라로 낮은 장애물 감지")
     ap.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
+    ap.add_argument("--people", action="store_true", help="조난자 8명 + 거짓 탐지 잔해 8개, 카메라 탐지 모델 (임무 지표)")
+    ap.add_argument("--check", action="store_true", help="의심 탐지를 다가가 확인 (--people과 같이)")
+    ap.add_argument("--slip", nargs="?", type=int, const=6, default=None, metavar="N",
+                    help="궤도 슬립 모델 + IMU, 미끄러운 구역 N개 (기본 6, 0 = 구역 없음)")
+    ap.add_argument("--ekf", action="store_true", help="엔코더 + 자이로 EKF 예측을 스캔 정합에 (--slip과 같이)")
+    ap.add_argument("--verify", action="store_true", help="확인할 때 바라보는 동안 잡힌 비율로 판정, 낮으면 그 자리 확정 기준 두 배 (--check와 같이)")
     a = ap.parse_args()
     setup_logging("INFO")
     if a.compare:
         compare(a.seeds, a.seconds, not a.no_agents)
     else:
-        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth)
+        run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth, people=a.people, check=a.check, verify=a.verify, slip=a.slip, ekf=a.ekf)
