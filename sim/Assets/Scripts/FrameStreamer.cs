@@ -41,6 +41,8 @@ public class SarMsg
     // 자율주행 (Python src/autonomy): {"type":"cmd_vel","lin":m/s,"ang":rad/s(반시계 +)} / {"type":"drive","on":false} = 제어 반납
     public float lin, ang;
     public bool on;
+    // {"type":"look","x":지도 x(= 월드 x),"y":지도 y(= 월드 z),"sec":초} = 센서 헤드를 그 위치로 sec초 돌림 (Python 생존자 확인)
+    public float x, y, sec;
 }
 
 public struct CamPose

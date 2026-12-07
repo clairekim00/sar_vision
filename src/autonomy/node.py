@@ -25,10 +25,11 @@ log = logging.getLogger("sar_vision.autonomy")
 
 
 class AutonomyNode:
-    def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa",
+    def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0):
         self.drive = drive
         self.local = local
+        self.survivor_check = survivor_check
         self.explorer: Explorer | None = None
         self.source = source
         self.cell = cell
@@ -72,6 +73,9 @@ class AutonomyNode:
         self.session = MappingSession(self.cell)
         if self.drive:
             self.explorer = Explorer(self.source.send_json, local=self.local)
+            self.explorer.survivors = self.session.locator.map       # 생존자 확인 판정용 (check_enabled·verify가 켜졌을 때만 씀)
+            self.explorer.check_enabled = self.survivor_check in ("check", "verify")
+            self.explorer.verify = self.survivor_check == "verify"
             log.info("경계 탐색 운전 시작: 스캔 정합 지도로 목표를 정해 로봇을 직접 운전 (지역 회피 %s)", self.local)
         if self.record:
             self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")
@@ -125,13 +129,16 @@ class AutonomyNode:
                 continue
             latest = None
             for kind, body in items:
-                if self.recorder:
+                rec = self.recorder
+                if rec:
                     try:
-                        self.recorder.write(kind, body)         # 처리 전에 녹화 (처리에 실패한 패킷도 재생으로 재현할 수 있게)
+                        rec.write(kind, body)                   # 처리 전에 녹화 (처리에 실패한 패킷도 재생으로 재현할 수 있게)
                     except Exception:
                         self._error("녹화")
                 try:
                     scan = self._handle(kind, body)
+                    if self.recorder is not None and self.recorder is not rec:
+                        self.recorder.write(kind, body)         # 새 주행을 연 패킷(gt_grid)은 새 녹화의 첫 항목이어야 재생에서 탐색률을 잴 수 있음
                     if scan is not None:
                         latest = scan
                 except Exception:
@@ -147,8 +154,9 @@ class AutonomyNode:
             # 운전은 가장 최근 스캔 한 번만 (밀린 스캔마다 명령을 보내면 지난 상황으로 운전함)
             if latest is not None and self.explorer is not None and "slam" in self.session.maps:
                 try:
+                    sus, conf = self.session.locator.map.suspects()       # 탐지로 만든 생존자 의심·확정 위치 (정답 아님)
                     self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
-                                       low_pts=self.session.low_points())
+                                       low_pts=self.session.low_points(), suspects=sus, confirmed=conf)
                     self.session.overlay = self.explorer
                 except Exception:
                     self._error("운전")

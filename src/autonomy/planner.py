@@ -184,6 +184,38 @@ class FrontierPlanner:
         path = self._smooth(path, trav & (self.penalty <= 0.5), grid)
         return Plan(goal, path, cands)
 
+    def plan_view(self, grid: OccupancyGrid, pose: np.ndarray, target: np.ndarray, r_min: float = 4.0, r_max: float = 8.0) -> Plan:
+        """target(의심 생존자 위치)이 r_min~r_max m 거리에서 장애물 없이 보이는 주행 가능 칸 중 경로가 가장 짧은 곳으로 가는 계획.
+        r_min: Locator가 3 m 안 관측은 버리므로(박스가 잘림) 그보다 멀리 섬."""
+        trav = self.traversable(grid)
+        rc = tuple(int(v) for v in grid.to_cell(pose[:2]))
+        if not grid.in_bounds(np.array(rc)):
+            return Plan(None, reason="로봇이 지도 밖")
+        start = rc if trav[rc[1], rc[0]] else self._nearest_trav(trav, rc)
+        if start is None:
+            return Plan(None, reason="로봇 주변에 주행 가능 칸 없음")
+        dist, parent = self.dijkstra(trav, start, self.penalty)
+        ys, xs = np.mgrid[0:grid.h, 0:grid.w]
+        cx = grid.origin[0] + (xs + 0.5) * grid.cell
+        cy = grid.origin[1] + (ys + 0.5) * grid.cell
+        r = np.hypot(cx - target[0], cy - target[1])
+        ring = np.isfinite(dist) & (r >= r_min) & (r <= r_max)
+        if not ring.any():
+            return Plan(None, reason="볼 자리까지 경로 없음")
+        occ = grid.classify() == OCC
+        order = np.argsort(np.where(ring, dist, np.inf), axis=None)
+        for j in order[:200]:                                   # 가까운 순으로 시야 확인 (장애물 칸을 지나지 않는 직선)
+            gy, gx = divmod(int(j), grid.w)
+            if not ring[gy, gx]:
+                break
+            xy = np.array([cx[gy, gx], cy[gy, gx]])
+            near = np.asarray(target, float) + (xy - target) / max(r[gy, gx], 1e-6) * 0.6    # 사람 칸 자체는 장애물일 수 있어 0.6 m 앞까지만
+            if self._line_free(xy, near, ~occ, grid):
+                path = self._smooth(self._path(parent, (gx, gy), grid), trav & (self.penalty <= 0.5), grid)
+                dm = float(dist[gy, gx]) * grid.cell
+                return Plan(Frontier((gx, gy), xy, 0, dm, dm), path)
+        return Plan(None, reason="보이는 자리 없음")
+
     def _path(self, parent: np.ndarray, goal: tuple[int, int], grid: OccupancyGrid) -> list[np.ndarray]:
         w = grid.w
         cells = []

@@ -97,6 +97,12 @@ public class RobotController : MonoBehaviour
             _cmdAng = m.ang;
             _cmdTime = Time.time;
         }
+        else if (m.type == "look")
+        {
+            // Python 생존자 확인: 헤드(카메라)를 그 위치로 돌림. 몸체는 cmd_vel 그대로 (외부 제어 중 Focus는 헤드만 움직임)
+            // 전에는 헤드가 몸체와 따로 360° 회전·±70° 훑기를 해서, 몸체가 사람을 향해도 카메라는 다른 쪽을 봄 (2026-12-06)
+            Focus(new Vector3(m.x, transform.position.y, m.y), m.sec > 0f ? m.sec : 2f);
+        }
         else if (m.type == "drive" && !m.on && externalControl)
         {
             externalControl = false;

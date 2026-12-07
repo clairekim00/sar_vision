@@ -78,14 +78,41 @@ class Cluster:
     rngs: list = field(default_factory=list)
     ts: list = field(default_factory=list)
     fids: list = field(default_factory=list)
+    strict: bool = False        # 확인했는데 사람으로 판정 못 한 자리: 확정에 관측이 두 배 필요 (SurvivorMap.reject)
 
 
 class SurvivorMap:
     """지도 좌표 관측을 같은 사람끼리 모은다 (가까운 군집에 합치고, 가중 평균 위치)."""
 
-    def __init__(self, merge_radius: float = 2.5):
+    def __init__(self, merge_radius: float = 2.5, reject_radius: float = 3.0):
         self.radius = merge_radius
         self.clusters: list[Cluster] = []
+        self.rejected: list[np.ndarray] = []     # 다가가 확인했지만 사람이 아니었던 자리 (explore.py 확인 동작)
+        self.reject_radius = reject_radius
+
+    def reject(self, xy: np.ndarray) -> int:
+        """확인했는데 바라보는 동안 거의 안 잡힌 자리: 지우지 않고 확정 기준을 두 배로 올림 (확정됐으면 기준을 채울 때까지 취소).
+        지우지 않는 이유: 2026-12-06 Unity에서 진짜 사람 2명이 바라보는 동안 0번 잡힘 (가림·자세) — '안 보임'은 '사람 아님'이 아님.
+        돌려줌: 영향받은 군집 수."""
+        xy = np.asarray(xy, float)
+        self.rejected.append(xy.copy())
+        n = 0
+        for c in self.clusters:
+            if np.hypot(c.x - xy[0], c.y - xy[1]) <= self.reject_radius:
+                c.strict = True
+                n += 1
+        return n
+
+    def hits_since(self, xy: np.ndarray, t0: float, r: float = 3.0) -> int:
+        """t0 이후 xy에서 r m 안에 들어온 관측 수 (확인 중 바라보는 동안 실제로 잡힌 횟수)."""
+        n = 0
+        for c in self.clusters:
+            if np.hypot(c.x - xy[0], c.y - xy[1]) > r + self.radius + 1.0:
+                continue
+            for x, y, t in zip(c.xs, c.ys, c.ts):
+                if t >= t0 and (x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= r * r:
+                    n += 1
+        return n
 
     def add(self, x: float, y: float, conf: float, rng: float, t: float, fid: int = -1) -> None:
         w = conf * conf / max(rng, 2.0) ** 2                      # 가깝고 확실한 관측일수록 무겁게 (먼 곳은 위치 오차가 큼)
@@ -95,7 +122,8 @@ class SurvivorMap:
             if d < bd:
                 best, bd = c, d
         if best is None:
-            best = Cluster(x, y, first_t=t)
+            strict = any((x - q[0]) ** 2 + (y - q[1]) ** 2 <= self.reject_radius ** 2 for q in self.rejected)
+            best = Cluster(x, y, first_t=t, strict=strict)
             self.clusters.append(best)
         best.x = (best.x * best.w + x * w) / (best.w + w) if best.w + w > 0 else x
         best.y = (best.y * best.w + y * w) / (best.w + w) if best.w + w > 0 else y
@@ -110,8 +138,36 @@ class SurvivorMap:
         best.ts.append(t)
         best.fids.append(fid)
 
+    @staticmethod
+    def need(c: Cluster, min_n: int) -> int:
+        return 2 * min_n if c.strict else min_n
+
     def confirmed(self, min_n: int = 40) -> list[Cluster]:
-        return [c for c in self.clusters if c.n >= min_n]
+        return [c for c in self.clusters if c.n >= self.need(c, min_n)]
+
+    def suspects(self, min_n: int = 40, min_obs: int = 8, min_conf: float = 0.6, sep: float = 4.0) -> tuple[np.ndarray, np.ndarray]:
+        """(의심 위치, 확정 위치). 의심 = 관측 min_obs번 이상·최고 신뢰도 min_conf 이상이지만 아직 확정(min_n) 전이고,
+        확정 군집에서 sep m 밖 (확정된 사람 주변의 흩어진 관측은 같은 사람). 탐색기가 다가가 확인할 대상 (explore.py).
+        기준은 2026-12-06 Unity 녹화 1개로 정함: 주행 전체에서 의심 6개, 그중 정답 1개 (놓쳤던 사람)."""
+        conf = np.array([[c.x, c.y] for c in self.confirmed(min_n)]).reshape(-1, 2)
+        sus = []
+        for c in self.clusters:
+            if min_obs <= c.n < min_n and c.conf_max >= min_conf and not c.strict:     # 이미 확인한 자리는 다시 의심하지 않음
+                if not len(conf) or np.hypot(*(conf - [c.x, c.y]).T).min() > sep:
+                    sus.append([c.x, c.y])
+        return np.array(sus).reshape(-1, 2), conf
+
+    def found_events(self, min_n: int = 40) -> list[tuple[float, float, float]]:
+        """군집이 확정된 순간 (관측 min_n번째 시각, 그때까지의 가중 평균 위치). 시간 순.
+        그 순간 보고했을 위치라서, 나중에 관측이 쌓여 군집 위치가 옮겨 간 것은 반영하지 않는다."""
+        out = []
+        for c in self.confirmed(min_n):
+            k = self.need(c, min_n)
+            w = np.array(c.confs[:k]) ** 2 / np.maximum(np.array(c.rngs[:k]), 2.0) ** 2
+            if w.sum() <= 0:
+                continue
+            out.append((float(c.ts[k - 1]), float(w @ np.array(c.xs[:k]) / w.sum()), float(w @ np.array(c.ys[:k]) / w.sum())))
+        return sorted(out)
 
 
 class Locator:
@@ -236,6 +292,13 @@ class Locator:
         for c in cl:
             if min(float(np.hypot(c.x - p[0], c.y - p[1])) for p in self.gt.xy) > 3.0:
                 out["false"] += 1
+        # 발견 시각: 확정 순간의 위치가 3 m 안에 든 가장 이른 군집 (임무 지표, tools/eval_mission.py)
+        ev = self.map.found_events(min_n)
+        out["found_t"] = {}
+        for name, p in zip(self.gt.names, self.gt.xy):
+            ts = [t for t, x, y in ev if np.hypot(x - p[0], y - p[1]) <= 3.0]
+            out["found_t"][name] = min(ts) if ts else None
+        out["false_t"] = [t for t, x, y in ev if min(float(np.hypot(x - p[0], y - p[1])) for p in self.gt.xy) > 3.0]
         return out
 
     def summary(self, min_n: int = 40) -> str:

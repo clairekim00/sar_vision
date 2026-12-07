@@ -12,6 +12,10 @@
       goal_timeout이 안 걸리는 경우) 지금 목표를 블랙리스트하고 escape_time초 뒤로 빠짐
     - 끼임(회전 명령에도 방향이 안 바뀜): 뒤로 빠지고, 막힌 회전 쪽 차체 모서리를 잠시 DWA 장애물로 주고, DWA는 잠시 반대로만 돎.
       같은 자리에서 반복되면 목표 포기 (_on_wedge)
+    - 생존자 확인: 의심 탐지(Locator.suspects: 관측은 있지만 확정 전인 군집)가 check_max_dist 안에 생기면 경계 탐색을 멈추고
+      그 위치가 4~8 m 거리에서 장애물 없이 보이는 자리로 가서(plan_view) 돌아서 look_time초 바라봄. 확정되거나, 다 봤거나,
+      check_timeout이 지나거나, 못 가면 끝내고 경계 탐색을 이어 감. 한 번 확인한 위치는 다시 안 감.
+      (2026-12-06 Unity: 놓친 2명 중 1명이 지나가며 관측 28번만 쌓여 확정 40번에 못 미침)
     - 깊이 카메라(depth.py)가 있으면 낮은 장애물 칸(low_pts)을 부딪힌 곳(bumps)처럼 플래너·DWA에 장애물로 준다 (부딪히기 전에 피함)
     - 갈 경계가 계속 없으면 정지 (end = "done": 남은 경계 없음 = 탐색 완료, "blocked": 남은 경계 중 실패로 포기한 것이 있음 = 막힘).
       끝나도 정지 명령만 보내고 제어는 반납하지 않음 — 반납하면 정답 지도(NavGrid)를 쓰는 Unity 자체 탐색이 이어서 움직여
@@ -29,6 +33,7 @@ import numpy as np
 
 from .control import Command, PathFollower
 from .dwa import DWAFollower
+from .grid import OCC
 from .planner import FrontierPlanner, Plan
 from .tracker import ObstacleTracker
 
@@ -57,6 +62,13 @@ class Explorer:
         self._wedge_marks: list[tuple[np.ndarray, float]] = []      # (모서리 점, 시각) — DWA 전용, 플래너 지도에는 안 넣음
         self._wedge_spots: list[tuple[np.ndarray, float]] = []
         self._t_dyn = None
+        # 탈출 동작: 같은 자리(spot_r m 안)에 spot_sec초 넘게 머물면 DWA.plan_escape로 경로 방향으로 돌아설 동작 조합을 찾아 실행
+        self.escape_plan = True
+        self.spot_r, self.spot_sec = 0.6, 20.0
+        self._spot = (None, 0.0)
+        self._maneuver: list[tuple[float, float, float]] = []      # (v, w, 끝 시각)
+        self.maneuver_repeat, self.maneuver_repeat_sec, self.maneuver_repeat_r = 2, 120.0, 1.0   # 같은 자리 r m에서 s초 안에 n번 했으면 더 안 함
+        self._maneuver_spots: list[tuple[np.ndarray, float]] = []
         self.replan_every, self.goal_timeout = replan_every, goal_timeout
         self.stuck_time, self.block_replan = stuck_time, block_replan
         self.plan: Plan | None = None
@@ -70,7 +82,21 @@ class Explorer:
         self._no_goal = 0
         self._progress = (None, 0.0)            # (위치, 시각): 전진 명령 중 진척 확인
         self.stats = {"plans": 0, "goals": 0, "reached": 0, "blacklisted": 0, "bumps": 0, "blocked_replans": 0,
-                      "dyn_waits": 0, "stalls": 0, "wedged": 0, "wedge_giveup": 0, "end_blocked": 0}
+                      "dyn_waits": 0, "stalls": 0, "wedged": 0, "wedge_giveup": 0, "end_blocked": 0,
+                      "checks": 0, "check_confirmed": 0, "check_failed": 0, "check_rejected": 0,
+                      "maneuvers": 0, "maneuver_none": 0, "maneuver_abort": 0}
+        # 생존자 확인: 의심 탐지(확정 전 군집)가 생기면 경계 탐색을 잠시 멈추고 보이는 자리로 가서 바라봄 (check_*)
+        self.check_enabled = False              # 기본 꺼짐: 2026-12-06 Unity 1회에서 임무 지표가 나빠짐 (sim2d 사람 모델로 켬·끔 비교 전까지)
+        self.check_max_dist = 25.0               # 이보다 먼 의심 위치는 아직 안 감 (직선 거리 m)
+        self.check_timeout = 45.0                # 확인 하나에 쓰는 최대 시간 (초)
+        self.look_time = 5.0                     # 보이는 자리에 도착해 바라보는 시간 (초): 18 fps면 관측 40번에 약 2~3초
+        self.check_r = (4.0, 7.0)                # 볼 자리 거리 범위 (m): 가는 길에 이 범위에서 보이면 바로 바라봄, 아니면 볼 자리(경로 끝)에 도착해서
+        self.verify = False                      # 바라보는 동안 잡힌 비율로 판정: 낮으면 그 자리 확정 기준을 두 배로 (survivors.reject)
+        self.verify_rate = 3.0                   # 바라보는 동안 초당 이만큼 이상 잡혀야 사람으로 봄 (sim2d: 사람 4~11/초, 거짓 잔해 약 2/초)
+        self.survivors = None                    # SurvivorMap (verify에 필요, node·sim2d가 넣어 줌)
+        self.check: dict | None = None           # 진행 중인 확인: xy, t0, phase("go"/"look"), t_look
+        self._checked: list[np.ndarray] = []     # 확인을 끝낸 위치 (결과와 무관하게 다시 안 감)
+        self._t_check_plan = -1e9
 
     def stop(self) -> None:
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -113,7 +139,100 @@ class Explorer:
         self.plan = plan
         self.follower.set_path(plan.path)
 
+    # ── 생존자 확인 ──
+    def _start_check(self, pose: np.ndarray, now: float, suspects: np.ndarray | None) -> None:
+        if not self.check_enabled or suspects is None or not len(suspects):
+            return
+        best, bd = None, self.check_max_dist
+        for s in suspects:
+            if any(np.hypot(*(s - c)) < 3.0 for c in self._checked):
+                continue
+            d = float(np.hypot(*(s - pose[:2])))
+            if d < bd:
+                best, bd = s, d
+        if best is None:
+            return
+        self.check = {"xy": np.asarray(best, float).copy(), "t0": now, "phase": "go", "t_look": None}
+        self._t_check_plan = -1e9
+        self.stats["checks"] += 1
+        log.info("생존자 확인 시작: 의심 위치 (%.1f, %.1f), 거리 %.1f m", *best, bd)
+
+    def _end_check(self, now: float, ok: bool, why: str) -> None:
+        c = self.check
+        self.check = None
+        self._checked.append(c["xy"])
+        self.stats["check_confirmed" if ok else "check_failed"] += 1
+        log.info("생존자 확인 %s: (%.1f, %.1f) %s, %.0f초", "확정" if ok else "끝 (확정 못 함)", *c["xy"], why, now - c["t0"])
+        self.plan = None                         # 경계 탐색 이어서 (바로 다시 계획)
+        self.follower.set_path([])
+        self._stall = (None, now)
+
+    def _check_step(self, grid, pose, scan, now, tracks, bumps, suspects, confirmed) -> Command:
+        c = self.check
+        xy = c["xy"]
+        if now - c.get("t_sent", -1e9) >= 1.0:
+            # Unity 센서 헤드는 몸체와 따로 돌기 때문에(360° 회전·훑기) 몸체를 돌리는 것만으로는 카메라가 안 봄 → 헤드를 그 위치로 (2026-12-06)
+            c["t_sent"] = now
+            self.send({"type": "look", "x": round(float(xy[0]), 2), "y": round(float(xy[1]), 2), "sec": 1.5})
+        verify = self.verify and self.survivors is not None
+        if not verify and confirmed is not None and len(confirmed) and np.hypot(*(confirmed - xy).T).min() < 4.0:
+            self._end_check(now, True, "군집 확정")
+            return self._send(Command(0.0, 0.0))
+        gone = suspects is None or not len(suspects) or np.hypot(*(suspects - xy).T).min() > 4.0
+        if verify:                               # 판정 모드: 가는 동안 확정돼도(거짓일 수 있음) 바라보고 판정할 때까지 계속
+            gone = gone and (confirmed is None or not len(confirmed) or np.hypot(*(confirmed - xy).T).min() > 4.0)
+        if gone:
+            self._end_check(now, False, "의심 군집이 사라짐 (다른 군집에 합쳐짐)")
+            return self._send(Command(0.0, 0.0))
+        if now - c["t0"] > self.check_timeout:
+            self._end_check(now, False, f"{self.check_timeout:.0f}초 넘음")
+            return self._send(Command(0.0, 0.0))
+        d = float(np.hypot(*(xy - pose[:2])))
+        if c["phase"] == "go":
+            if self.check_r[0] <= d <= self.check_r[1] and self.planner._line_free(pose[:2], xy, grid.classify() != OCC, grid):
+                c["phase"], c["t_look"] = "look", now
+            else:
+                if now - self._t_check_plan > self.replan_every:
+                    self._t_check_plan = now
+                    p = self.planner.plan_view(grid, pose, xy, *self.check_r)
+                    if p.goal is None:
+                        self._end_check(now, False, p.reason)
+                        return self._send(Command(0.0, 0.0))
+                    self.plan = p
+                    self.follower.set_path(p.path)
+                cmd = self.follower.step(pose, scan, tracks, bumps)
+                if cmd.done:
+                    c["phase"], c["t_look"] = "look", now
+                else:
+                    return self._send(cmd)
+        # 바라보기: 의심 위치 쪽으로 돌고 멈춰서 카메라로 봄
+        err = math.remainder(math.atan2(xy[1] - pose[1], xy[0] - pose[0]) - pose[2], 2 * math.pi)
+        if now - c["t_look"] > self.look_time and abs(err) < math.radians(15):
+            if verify:
+                rate = self.survivors.hits_since(xy, c["t_look"]) / max(now - c["t_look"], 1e-6)
+                if rate >= self.verify_rate:
+                    self._end_check(now, True, f"바라보는 동안 초당 {rate:.1f}번 잡힘")
+                else:
+                    n = self.survivors.reject(xy)
+                    self.stats["check_rejected"] += 1
+                    self._end_check(now, False, f"바라보는 동안 초당 {rate:.1f}번 → 이 자리 확정 기준 두 배 (군집 {n}개)")
+            else:
+                self._end_check(now, False, "바라봤지만 확정 안 됨")
+            return self._send(Command(0.0, 0.0))
+        ang = float(np.clip(1.5 * err, -0.8, 0.8)) if abs(err) > math.radians(8) else 0.0
+        if abs(err) > math.radians(15):
+            c["t_look"] = now                    # 다 돌고 나서부터 시간을 잼
+        return self._send(Command(0.0, ang))
+
+    def _send(self, cmd: Command) -> Command:
+        self.last_cmd = cmd
+        self.send({"type": "cmd_vel", "lin": round(cmd.lin, 3), "ang": round(cmd.ang, 3)})
+        return cmd
+
     def _fail_goal(self, now: float, why: str) -> None:
+        if self.check is not None:               # 확인하러 가다가 막힘·진척 없음 → 확인만 끝내고 경계는 블랙리스트하지 않음
+            self._end_check(now, False, why)
+            return
         if self.plan is not None and self.plan.goal is not None:
             self.planner.add_blacklist(self.plan.goal.xy, now)
             self.stats["blacklisted"] += 1
@@ -144,8 +263,12 @@ class Explorer:
             self._fail_goal(now, "같은 자리 끼임 반복")
             self._wedge_spots.clear()
 
-    def step(self, grid, pose: np.ndarray, scan, now: float, low_pts: np.ndarray | None = None) -> Command:
-        if self.finished:
+    def step(self, grid, pose: np.ndarray, scan, now: float, low_pts: np.ndarray | None = None,
+             suspects: np.ndarray | None = None, confirmed: np.ndarray | None = None) -> Command:
+        """suspects/confirmed: 생존자 의심·확정 위치 (Locator.suspects, 정답 아님). 없으면 경계 탐색만."""
+        if self.finished and self.check is None:
+            self._start_check(pose, now, suspects)     # 탐색이 끝나도 확인할 의심 위치가 남았으면 확인
+        if self.finished and self.check is None:
             self.last_cmd = Command(0.0, 0.0, done=True)
             self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
             return self.last_cmd
@@ -163,6 +286,51 @@ class Explorer:
         if self._wedge_marks:
             marks = np.array([p for p, _ in self._wedge_marks])
             bumps = marks if bumps is None else np.concatenate([bumps, marks])
+
+        # 탈출 동작 실행 중: 매 스텝 차체가 더 파고들지 않는지 확인하며 계획한 명령을 그대로
+        if self._maneuver:
+            while self._maneuver and now >= self._maneuver[0][2]:
+                self._maneuver.pop(0)
+            if self._maneuver:
+                v, w, _ = self._maneuver[0]
+                safe = getattr(self.follower, "safe", None)
+                if safe is None or safe(pose, scan, bumps, v, w):
+                    self._wedge, self._progress = (None, now), (None, now)
+                    self._stall = (pose[:2].copy(), now)
+                    return self._send(Command(v, w))
+                self.stats["maneuver_abort"] += 1
+                log.info("탈출 동작 중단: 앞으로 차체가 더 파고듦")
+                self._maneuver = []
+        # 같은 자리에 오래 머묾 → 탈출 동작 탐색 (바라보기·움직이는 물체 기다림·탈출 후진 중은 제외)
+        sp_, st_ = self._spot
+        if sp_ is None or np.hypot(*(pose[:2] - sp_)) > self.spot_r:
+            self._spot = (pose[:2].copy(), now)
+        elif (self.escape_plan and now - st_ > self.spot_sec and self._t_dyn is None and now >= self._escape_until
+              and not (self.check is not None and self.check["phase"] == "look") and hasattr(self.follower, "plan_escape")):
+            self._spot = (pose[:2].copy(), now)
+            self._maneuver_spots = [(q, t) for q, t in self._maneuver_spots if now - t < self.maneuver_repeat_sec]
+            if sum(np.hypot(*(q - pose[:2])) < self.maneuver_repeat_r for q, _ in self._maneuver_spots) >= self.maneuver_repeat:
+                # 같은 자리에서 이미 했는데 못 빠져나옴: 계획에 안 보이는 장애물(라이다 높이 아래 잔해 등)일 수 있어 반복하지 않음
+                # (2026-12-06 sim2d low-lidar seed 4: 제한 없이 25번 반복, 끼임 11 → 103, 탐색률 96 → 76%)
+                self.stats["maneuver_none"] += 1
+                hd = None
+            else:
+                hd = self.follower.target_heading(pose)
+            seq = self.follower.plan_escape(pose, scan, bumps, hd) if hd is not None else None
+            if seq:
+                self.stats["maneuvers"] += 1
+                self._maneuver_spots.append((pose[:2].copy(), now))
+                t = now
+                self._maneuver = []
+                for v, w, T in seq:
+                    t += T
+                    self._maneuver.append((v, w, t))
+                log.info("탈출 동작: %.0f초 넘게 같은 자리 → %s", self.spot_sec,
+                         " → ".join(f"({v:+.1f} m/s, {w:+.1f} rad/s, {T:.1f}초)" for v, w, T in seq))
+                v, w, _ = self._maneuver[0]
+                return self._send(Command(v, w))
+            self.stats["maneuver_none"] += 1
+            log.info("탈출 동작 없음: 경로 방향으로 돌아설 동작을 못 찾음")
 
         # 막힘(라이다에 안 보이는 장애물) 감지
         p0, t0 = self._progress
@@ -215,6 +383,11 @@ class Explorer:
             self.last_cmd = esc(pose, scan, bumps) if esc else Command(-0.3, 0.0)
             self.send({"type": "cmd_vel", "lin": round(self.last_cmd.lin, 3), "ang": round(self.last_cmd.ang, 3)})
             return self.last_cmd
+
+        if self.check is None:
+            self._start_check(pose, now, suspects)
+        if self.check is not None:
+            return self._check_step(grid, pose, scan, now, tracks, bumps, suspects, confirmed)
 
         need = (self.plan is None or self.plan.goal is None or now - self._t_plan > self.replan_every)
         if self.plan is not None and self.plan.goal is not None and now - self._t_goal > self.goal_timeout:

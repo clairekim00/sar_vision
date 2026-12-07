@@ -273,6 +273,68 @@ class DWAFollower(PathFollower):
                 return self._out(Command(v, 0.0))
         return self._out(Command(0.0, 0.0, blocked=True))
 
+    # ── 탈출 동작 탐색 (오래 같은 자리에 갇혔을 때, Explorer가 부름) ──
+    @staticmethod
+    def _integrate(p: np.ndarray, v: float, w: float, T: float, dt: float = 0.1) -> np.ndarray:
+        out, q = [], p.astype(float).copy()
+        for _ in range(max(1, int(round(T / dt)))):
+            q = q.copy()
+            q[2] += w * dt
+            q[:2] += v * dt * np.array([math.cos(q[2]), math.sin(q[2])])
+            out.append(q)
+        return np.array(out)
+
+    def target_heading(self, pose: np.ndarray, ahead: float = 1.0) -> float | None:
+        """경로에서 ahead m 넘게 떨어진 첫 점 방향 (없으면 None)."""
+        for q in self.path[self.idx:] if self.path else []:
+            if np.hypot(*(q - pose[:2])) > ahead:
+                return math.atan2(q[1] - pose[1], q[0] - pose[0])
+        return None
+
+    def plan_escape(self, pose: np.ndarray, scan: Scan | None, extra: np.ndarray | None, heading: float) -> list[tuple[float, float, float]] | None:
+        """갇힌 자세에서 heading(경로 방향)으로 돌아설 수 있는 짧은 동작 조합을 라이다 점에 대고 미리 굴려 찾는다.
+        1단계: 전진·후진·정지 × 좌·우 곡선 (1~2초), 2단계: 제자리 회전으로 heading까지. 차체가 지금보다 더 파고들지 않는 것만.
+        돌려줌: [(v, w, 초), …] 가장 짧은 것, 없으면 None.
+        (2026-12-06 sim2d seed 0: 기둥 모서리가 차체 옆에 닿아 필요한 쪽 제자리 회전이 막힘 → 3초 반대 회전·1.5초 후진으로는 같은 자세로 복귀, 700초 갇힘)"""
+        pts = self._obstacle_points(pose, scan, extra)
+        c0 = float(self._box_clearance(pose[None, None], pts)[0, 0])
+        thr = min(self.margin * 0.5, c0 - 0.02)
+        w_rot = 0.8
+        best = None
+        for v in (-0.3, 0.0, 0.3, 0.5):
+            for w in (-0.8, -0.4, 0.0, 0.4, 0.8):
+                if v == 0.0 and w == 0.0:
+                    continue
+                for T in (1.0, 2.0):
+                    tr = self._integrate(pose, v, w, T)
+                    if self._box_clearance(tr[None], pts).min() < thr:
+                        continue
+                    end = tr[-1]
+                    need = math.remainder(heading - end[2], 2 * math.pi)
+                    if abs(need) < 0.5:
+                        seq, total, last = [(v, w, T)], T, tr
+                    else:
+                        seq = None
+                        for a in (need, need - math.copysign(2 * math.pi, need)):       # 짧은 쪽, 긴 쪽
+                            Tr = abs(a) / w_rot
+                            tr2 = self._integrate(end, 0.0, math.copysign(w_rot, a), Tr)
+                            if self._box_clearance(tr2[None], pts).min() >= thr:
+                                seq, total, last = [(v, w, T), (0.0, math.copysign(w_rot, a), Tr)], T + Tr, tr2
+                                break
+                        if seq is None:
+                            continue
+                    margin_end = float(self._box_clearance(last[-1:][None], pts).min())
+                    key = (total, -margin_end)
+                    if best is None or key < best[0]:
+                        best = (key, seq)
+        return None if best is None else best[1]
+
+    def safe(self, pose: np.ndarray, scan: Scan | None, extra: np.ndarray | None, v: float, w: float, T: float = 0.3) -> bool:
+        """명령 (v, w)를 T초 하면 차체가 지금보다 더 파고들지 않나 (탈출 동작 실행 중 매 스텝 확인)."""
+        pts = self._obstacle_points(pose, scan, extra)
+        c0 = float(self._box_clearance(pose[None, None], pts)[0, 0])
+        return bool(self._box_clearance(self._integrate(pose, v, w, T)[None], pts).min() >= min(self.margin * 0.5, c0 - 0.02))
+
     def _path_dist(self, q: np.ndarray) -> np.ndarray:
         pts = self.path[max(self.idx - 1, 0):self.idx + 4]
         if len(pts) < 2:

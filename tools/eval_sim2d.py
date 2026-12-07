@@ -29,6 +29,10 @@ CONFIGS = {
     "low-lidar": dict(local="dwa", loop=True, low=40, depth=False),
     "low-depth": dict(local="dwa", loop=True, low=40, depth=True),
     "clean-depth": dict(local="dwa", loop=True, low=0, depth=True),
+    # 임무 지표: 조난자 8명 + 거짓 탐지 잔해 8개 (카메라 탐지 모델은 Unity 녹화에서 맞춤). 주행은 dwa+loop와 같고, check만 의심 탐지를 다가가 확인
+    "people": dict(local="dwa", loop=True, people=True, check=False),
+    "people+check": dict(local="dwa", loop=True, people=True, check=True),
+    "people+verify": dict(local="dwa", loop=True, people=True, check=True, verify=True),
 }
 
 
@@ -102,6 +106,19 @@ def main() -> None:
                   f"{ms([r['collisions'] for r in rs], '{:.0f}')} | {len(ok)}/{len(rs)} | {ms([r['t'] for r in ok], '{:.0f}')} | "
                   f"{ms([100 * r['cov'] for r in rs])}% | {ms([100 * r.get('low_recall', float('nan')) for r in rs], '{:.0f}')}% | "
                   f"{ms([100 * r.get('low_precision', float('nan')) for r in rs], '{:.0f}')}% |")
+    ppl = [r for r in rows if "found" in r]
+    if ppl:
+        print("\n임무 지표 (조난자 8명: 찾음 = 관측 40번으로 확정된 위치가 정답 3 m 안, 평균 발견 시간은 못 찾으면 시간 제한으로 침)")
+        print("| 설정 | 찾은 사람 | 600초 안 | 평균 발견 시간(초) | 마지막 발견(초) | 거짓 확정 | 확인 (사람 판정/기준 올림/전체) | 끝난 시간(초) | 탐색률 |")
+        print("|---|---|---|---|---|---|---|---|---|")
+        for c in args.configs:
+            rs = [r for r in ppl if r["config"] == c]
+            if not rs:
+                continue
+            print(f"| {c} | {ms([r['found'] for r in rs])} | {ms([r['found_600'] for r in rs])} | {ms([r['mean_find'] for r in rs], '{:.0f}')} | "
+                  f"{ms([r['last_find'] for r in rs], '{:.0f}')} | {ms([r['false_conf'] for r in rs])} | "
+                  f"{sum(r.get('check_confirmed', 0) for r in rs)}/{sum(r.get('check_rejected', 0) for r in rs)}/{sum(r.get('checks', 0) for r in rs)} | {ms([r['t'] for r in rs], '{:.0f}')} | "
+                  f"{ms([100 * r['cov'] for r in rs])}% |")
     if args.json:
         args.json.write_text(json.dumps(rows, ensure_ascii=False, indent=1))
 

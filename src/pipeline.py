@@ -91,7 +91,8 @@ class Pipeline:
         if self.is_unity and self.settings.autonomy:
             from .autonomy.node import AutonomyNode
             self.autonomy = AutonomyNode(self.source, cell=self.settings.map_cell, record=self.settings.record_sensors,
-                                         drive=self.settings.drive, local=self.settings.local_planner)
+                                         drive=self.settings.drive, local=self.settings.local_planner,
+                                         survivor_check=self.settings.survivor_check)
 
     # ── 실행 ──
     def run(self, seconds: float | None = None) -> None:
