@@ -1,39 +1,34 @@
-> 아래는 **목표 구조 (ROS 2 전환 진행 중)** 입니다. 현재 구현은 Unity ↔ Python TCP 직접 연결이며 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 있습니다.
-
-```
-[ Unity 3D (재난 환경 & 탱크형 로봇) ]
-       │  (ROS-TCP-Connector / Endpoint)
-       ├──► /wheel/odom      (nav_msgs/Odometry)      ──┐
-       ├──► /imu/data        (sensor_msgs/Imu)        ──┼─► [ 1. ekf_localization_node ]
-       │                                                │          │ (/odometry/filtered)
-       │                                                │          ▼
-       ├──► /scan            (sensor_msgs/LaserScan)  ──┼─► [ 2. custom_slam_node (직접 구현 스캔정합) ]
-       │                                                │          │ (/map, TF: map -> odom)
-       │                                                │          ▼
-       │                                                ├─► [ 3. mission_manager_node (FSM 상태제어) ]
-       │                                                │          │ (/goal_pose, /mission_state)
-       │                                                │          ▼
-       │                                                ├─► [ 4. custom_planner_node (Explore + Global) ]
-       │                                                │          │ (/global_path)
-       │                                                │          ▼
-       │                                                └─► [ 5. custom_dwa_node (궤도 특화 제어 + 탈출) ]
-       │                                                           │
-       │◄── /cmd_vel         (geometry_msgs/Twist)    ◄──────────┘
-       │
-       ├──► /camera/image_raw (sensor_msgs/Image)     ──┐
-       └──► /camera/depth     (sensor_msgs/Image)     ──┴─► [ 6. victim_detector_node (YOLO + TF2) ]
-                                                                   │ (/victim_pose -> mission_manager & RViz2)
-```
-
 # SAR Vision
 
-YOLO 기반 수색·구조(SAR) 인명 탐지 시스템입니다.
-Unity 재난 현장 시뮬레이션의 로봇 카메라(또는 영상 파일·웹캠·RTSP)에서 사람을 실시간으로 탐지하고,
-생존자를 확정하면 구조대 알림·스냅샷·로그를 남깁니다. 화면 표시는 Unity가 맡습니다 (별도 GUI 없음).
-누워 있거나 잔해에 깔린 사람을 잘 잡도록 Unity 합성 데이터로 YOLO를 파인튜닝합니다.
+재난 현장 시뮬레이션(Unity)에서 탱크형 로봇이 스스로 지도를 만들며 탐색하고,
+YOLO로 요구조자를 찾아 구조대에 알리는 수색·구조(SAR) 시스템입니다.
+
+- **인식**: Unity 합성 데이터(누운·깔린 사람 + 잔해 빈 장면)로 파인튜닝한 YOLO11n
+- **자율주행 (직접 구현)**: 스캔 정합 SLAM + log-odds 점유 격자, frontier 탐색 + Dijkstra 경로,
+  DWA 지역 회피, 움직이는 물체(구조대원·구급차) 추적·양보, 깊이 카메라로 라이다 아래 낮은 잔해 감지
+- **평가 설계**: Unity가 주는 정답(위치·장애물 격자)은 지표 계산에만 쓰고, 알고리즘에는 라이다와 노이즈 섞인 주행 기록만 입력
+- **구조**: Unity(센서·물리·화면 표시) ↔ Python(인식·자율주행) TCP 한 연결 (별도 GUI 없음)
 
 > 결과 요약(포트폴리오용): [reports/PORTFOLIO_SUMMARY.md](reports/PORTFOLIO_SUMMARY.md)
-> 개발 진행 상황은 [docs/PLAN.md](docs/PLAN.md), 시스템 구조(Unity ↔ Python, 자율주행 모듈)는 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 정리되어 있습니다.
+> 개발 진행 상황은 [docs/PLAN.md](docs/PLAN.md), 시스템 구조·통신 규약은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)에 정리되어 있습니다.
+
+## System Architecture (현재)
+
+```
+[ Unity (Windows) — 재난 현장 · 탱크형 로봇 · 구조대 ]
+       │  TCP 한 연결 (포트 5005)
+       │
+       ├──► 카메라 프레임 (JPEG) ─────────────► [ pipeline.py → detector.py (YOLO) ]
+       │◄── detections · alert_ack ◄──────────────────┘
+       │      Unity SurvivorTracker가 여러 프레임으로 생존자 확정 → 구조대 출동
+       │
+       ├──► 라이다 360빔 · 주행 기록 · 깊이 ───► [ autonomy/node.py (별도 스레드) ]
+       │                                           slam → grid → tracker → planner → dwa
+       │◄── cmd_vel ◄─────────────────────────────────┘
+```
+
+탐지와 자율주행은 같은 연결을 쓰지만 서로 기다리지 않습니다 (탐지 GPU 약 17 fps).
+모듈별 세부 흐름은 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 3장을 참고하세요.
 
 ## 설치
 
@@ -62,9 +57,9 @@ Unity 프로젝트는 이 저장소의 [`sim/`](sim/) 폴더입니다. Python은
 ```bash
 # Windows 쪽 체크아웃 만들기 (WSL에서 실행)
 git clone --no-checkout https://github.com/clairekim00/sar_vision.git /mnt/c/sar_vision
-cd /mnt/c/sar_vision && git sparse-checkout set unity && git checkout main
+cd /mnt/c/sar_vision && git sparse-checkout set sim && git checkout main
 
-# WSL 쪽에서 unity/ 빼기
+# WSL 쪽에서 sim/ 빼기
 cd ~/sar_vision && git sparse-checkout set --no-cone '/*' '!/sim/'
 ```
 
@@ -166,4 +161,41 @@ sar_vision/
 
 ```
 <class_id> <x_center> <y_center> <width> <height>   # 0~1로 정규화한 값
+```
+
+## Roadmap: ROS 2 (Jazzy) 전환
+
+기존 TCP 규약은 유지하고, Python 브리지 노드가 `/scan` `/odom` `/imu` `/tf` `/map`을 발행하는 방식으로 전환합니다.
+직접 구현한 알고리즘(스캔 정합 SLAM, frontier 탐색, DWA, 깊이 카메라 낮은 잔해 감지)은 그대로 노드로 감쌉니다.
+
+새로 추가할 것:
+- 궤도형(스키드 스티어) 슬립 모델 + IMU 시뮬레이션
+- EKF (주행 기록 + IMU) → 스캔 정합 예측값으로 사용, `robot_localization`과 비교
+- 궤도형 특화 DWA 튜닝
+- 임무 FSM: 탐색 → 요구조자 발견 → 출발점 복귀
+- RViz2에서 지도·위치·생존자 마커 표시
+
+```
+[ Unity 3D (재난 환경 & 탱크형 로봇) ]
+       │  (ROS-TCP-Connector / Endpoint)
+       ├──► /wheel/odom      (nav_msgs/Odometry)      ──┐
+       ├──► /imu/data        (sensor_msgs/Imu)        ──┼─► [ 1. ekf_localization_node ]
+       │                                                │          │ (/odometry/filtered)
+       │                                                │          ▼
+       ├──► /scan            (sensor_msgs/LaserScan)  ──┼─► [ 2. custom_slam_node (직접 구현 스캔정합) ]
+       │                                                │          │ (/map, TF: map -> odom)
+       │                                                │          ▼
+       │                                                ├─► [ 3. mission_manager_node (FSM 상태제어) ]
+       │                                                │          │ (/goal_pose, /mission_state)
+       │                                                │          ▼
+       │                                                ├─► [ 4. custom_planner_node (Explore + Global) ]
+       │                                                │          │ (/global_path)
+       │                                                │          ▼
+       │                                                └─► [ 5. custom_dwa_node (궤도 특화 제어 + 탈출) ]
+       │                                                           │
+       │◄── /cmd_vel         (geometry_msgs/Twist)    ◄──────────┘
+       │
+       ├──► /camera/image_raw (sensor_msgs/Image)     ──┐
+       └──► /camera/depth     (sensor_msgs/Image)     ──┴─► [ 6. victim_detector_node (YOLO + TF2) ]
+                                                                   │ (/victim_pose -> mission_manager & RViz2)
 ```
