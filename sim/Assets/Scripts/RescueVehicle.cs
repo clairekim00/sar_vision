@@ -4,6 +4,8 @@
 //     서로 막으면 우선순위가 낮은 차가 갓길 쪽으로 후진해 길을 비켜 줌 (Yield).
 //     우선순위: 환자를 태우고 복귀 > 출동 > 빈 차로 복귀, 같으면 먼저 출동한 차.
 //     2026-11-30: 교착을 풀려고 겹침을 허용하던 규칙(2초 뒤 0 m, 6초 뒤·순환 10초 뒤 그냥 통과)을 없앰 → 어떤 경우에도 겹치지 않음
+//     2026-12-08: 줄 서서 기다리는 차는 추월하지 않음, 반대 차선은 30 m 앞 마주 오는 차까지 확인,
+//     마주 막히면 반대 차선에 들어간 차가 비킴, 교차로·기지 진입로에는 막혀도 정차하지 않음 (진입로 11대 교착)
 //   - 기지: 복귀하는 차는 기지 20 m 앞에서 바로 들어가 사라짐 (나가는 차와 기지 앞에서 겹치던 문제)
 //   - 바퀴 4곳의 지면 높이로 차체 높이·기울기, 잔해를 넘을 때 덜컹
 
@@ -112,6 +114,7 @@ public class RescueVehicle : MonoBehaviour
         _mpb = new MaterialPropertyBlock();
         _start = _base = transform.position;
         _robot = FindFirstObjectByType<RobotController>();
+        _dispatcher = FindAnyObjectByType<RescueDispatcher>();
         _seq = ++_seqCounter;
         _heading = Quaternion.Euler(0, transform.eulerAngles.y, 0);
         _bodyY = transform.position.y;
@@ -214,6 +217,13 @@ public class RescueVehicle : MonoBehaviour
     {
         var car = VehicleInPath(CarResumeMargin, shift, alongside: true, includeParked: true);
         if (car != null) { _shiftFail = $"반대 차선에 {car.name}"; return false; }
+        // 반대 차선으로 들어갈 때는 마주 오는 차를 멀리(30 m)까지 본다. VehicleInPath는 앞 약 14 m만 봐서
+        // 추월하러 들어갔다가 복귀 차와 정면으로 막힘 (2026-12-07 Unity 진입로 교착)
+        if (shift < -0.1f)
+        {
+            var on = OncomingInLane(shift, 30f);
+            if (on != null) { _shiftFail = $"반대 차선에 마주 오는 {on.name}"; return false; }
+        }
         // 로봇·사람은 여유 없이 검사: 도로 한가운데 선 로봇과 반대 차선 중심은 2.4 m(차체 사이 0.7 m)라 지나갈 수 있음.
         // 여유를 더하면 도로 위 조난자를 처치하는 구조대원 뒤에서 계속 서 있음 (2026-11-29). 실제 겹침은 이동 직전 안전장치가 막음.
         if (RobotInPath(0f, shift)) { _shiftFail = "반대 차선에 로봇"; return false; }
@@ -223,6 +233,29 @@ public class RescueVehicle : MonoBehaviour
         _shiftClear = 0f;
         return true;
     }
+
+    /// <summary>차선 shift 위에서 나를 향해 오는(정차하지 않은) 구급차가 range m 안에 있으면 그 차.</summary>
+    RescueVehicle OncomingInLane(float shift, float range)
+    {
+        Vector3 me = Flat(transform.position), f = Flat(Fwd).normalized, r = Vector3.Cross(Vector3.up, f);
+        float reach = HalfWidth * 2f + CarGap + CarResumeMargin;
+        foreach (var v in All)
+        {
+            if (v == null || v == this || v.Arrived) continue;
+            if (Vector3.Dot(Flat(v.Fwd).normalized, f) > -0.5f) continue;
+            Vector3 d = Flat(v.transform.position) - me;
+            float ahead = Vector3.Dot(d, f);
+            if (ahead > -HalfLength && ahead < range && Mathf.Abs(Vector3.Dot(d, r) - shift) < reach) return v;
+        }
+        return null;
+    }
+
+    /// <summary>
+    /// 반대 차선으로 추월해도 되는 차: 현장에 세운 차, 또는 다른 구급차 때문이 아닌 이유(로봇·사람)로 3초 넘게 서 있는 차.
+    /// 앞차를 기다리며 줄 서 있는 차는 추월하지 않고 같이 기다림 — 줄 선 차를 추월하다 복귀 차와 마주 막혀 교착 (2026-12-07).
+    /// </summary>
+    static bool CanOvertake(RescueVehicle v) =>
+        v.Arrived || (v.HeldBy == null && v._yieldTo == null && v._stoppedTime > 3f);
 
     /// <summary>앞으로 갈 경로(look m) 중심선에서 p가 reach 안에 있는지.</summary>
     bool NearPath(Vector3 p, float reach, float look, float shift)
@@ -359,7 +392,7 @@ public class RescueVehicle : MonoBehaviour
             float gap = Vector3.Distance(Flat(veh.transform.position), Flat(transform.position)) - 2f * HalfLength;
             if (gap > 2.5f) { cap = veh.SpeedNow * Mathf.Clamp01((gap - 2.5f) / 5f + 0.3f); veh = null; }
         }
-        if (veh != null && veh.SpeedNow < 0.3f && _heldTime > 1.5f && Mathf.Approximately(_shift, 0f) &&
+        if (veh != null && veh.SpeedNow < 0.3f && _heldTime > 1.5f && Mathf.Approximately(_shift, 0f) && CanOvertake(veh) &&
             (Returning || RemainingDistance > earlyArriveDistance))
         {
             // 현장에 서 있는 구급차가 길을 막음 → 반대 차선으로 비켜 지나감 (반대 차선이 비어 있을 때만).
@@ -623,7 +656,7 @@ public class RescueVehicle : MonoBehaviour
                 {
                     if (HeldBy != v) Debug.Log($"[SAR] {name}: {v.name}에 너무 가까워 정지 (간격 {gCur:0.00} m)");
                     // 서 있는 차에 막혔으면 반대 차선으로 비켜 지나가 본다
-                    if (v.SpeedNow < 0.3f && Mathf.Approximately(_shift, 0f) && TryShift(-2f * lane))
+                    if (v.SpeedNow < 0.3f && Mathf.Approximately(_shift, 0f) && CanOvertake(v) && TryShift(-2f * lane))
                     {
                         _passing = v;
                         Debug.Log($"[SAR] {name}: 서 있는 {v.name}을(를) 반대 차선으로 비켜 지나감");
@@ -660,9 +693,18 @@ public class RescueVehicle : MonoBehaviour
     int Priority => Returning ? (_hasPatient ? 2 : 0) : 1;
 
     /// <summary>v와 서로 막혔을 때 내가 비켜야 하는지 (서 있는 차·이미 비키는 차에는 비키지 않음 — 둘이 동시에 비키지 않게).</summary>
-    bool ShouldYield(RescueVehicle v) =>
-        v != null && !v.Arrived && v._yieldTo != this &&
-        (Priority < v.Priority || (Priority == v.Priority && _seq > v._seq));
+    /// 마주 보고 막혔으면 반대 차선에 들어가 있는(추월 중) 차가 비킨다 — 상대의 차선을 막고 있으므로 우선순위와 상관없이.
+    /// (2026-12-07 Unity: 반대 차선의 출동 차가 우선순위가 높아 버티고, 자기 차선의 복귀 차는 뒤에 줄 선 차 때문에 못 물러나 교착)
+    bool ShouldYield(RescueVehicle v)
+    {
+        if (v == null || v.Arrived || v._yieldTo == this) return false;
+        if (Vector3.Dot(Flat(Fwd).normalized, Flat(v.Fwd).normalized) < -0.5f)
+        {
+            bool meWrong = _shift < -0.1f, vWrong = v._shift < -0.1f;
+            if (meWrong != vWrong) return meWrong;
+        }
+        return Priority < v.Priority || (Priority == v.Priority && _seq > v._seq);
+    }
 
     void StartYield(RescueVehicle v)
     {
@@ -814,6 +856,9 @@ public class RescueVehicle : MonoBehaviour
 
     float _parkWait;
     bool _parkWaitLogged;
+    float _noParkWait;                      // 교차로·진입로에서 정차하지 못하고 기다린 시간
+    bool _noParkLogged;
+    RescueDispatcher _dispatcher;
 
     /// <summary>
     /// 출동 중 지금 자리에 정차해도 되는지. 로봇이 차체 parkRobotGap 안에 있으면 서서 로봇이 지나가길 기다린다
@@ -822,7 +867,25 @@ public class RescueVehicle : MonoBehaviour
     /// </summary>
     bool CanParkHere()
     {
-        if (Returning || _robot == null) return true;
+        if (Returning) return true;
+        // 교차로·기지 진입로에서는 막혀도 세우지 않고 기다림 (정해진 정차 지점에 왔거나 60초 넘게 막히면 예외 — 영원히 서 있지 않게)
+        bool atStop = _i == path.Count - 1 && RemainingDistance < 1.5f;
+        if (!atStop && _dispatcher != null && _dispatcher.NoParkZone(transform.position) && _noParkWait < 60f)
+        {
+            _noParkWait += Time.deltaTime;
+            if (!_noParkLogged)
+            {
+                _noParkLogged = true;
+                Debug.Log($"[SAR] {name}: 교차로·진입로 {P(transform.position)}라 정차하지 않고 기다림");
+            }
+            return false;
+        }
+        if (_noParkWait >= 60f && _noParkLogged)
+        {
+            _noParkLogged = false;
+            Debug.LogWarning($"[SAR] {name}: 교차로·진입로에서 60초 넘게 막혀 그 자리에 정차");
+        }
+        if (_robot == null) return true;
         float g = GapAt(transform.position, Flat(Fwd).normalized, _robot.transform.position, RobotHalfWidth);
         if (g >= parkRobotGap || _parkWait > 15f)
         {

@@ -88,6 +88,21 @@ public class RescueDispatcher : MonoBehaviour
         return stop;
     }
 
+    /// <summary>
+    /// 막혔다고 그 자리에 세우면 안 되는 곳: 교차로 주변과 기지 진입로(기지 → 진입 교차로, 모든 구급차가 오가는 유일한 길).
+    /// 2026-12-07 Unity: 로봇 출발점이 진입 교차로라 구급차 1이 "로봇이 길을 막아" 교차로에 정차, 3도 교차로에 정차 →
+    /// 뒤차들이 반대 차선으로 추월하다 복귀 차와 마주 막혀 11대가 진입로에서 500초 넘게 교착.
+    /// </summary>
+    public bool NoParkZone(Vector3 p)
+    {
+        float lo = streetLines[0];
+        if (Mathf.Abs(p.x - lo) < 7f + RescueVehicle.HalfWidth && p.z < lo) return true;    // 진입로 (도로 반폭 7 m)
+        foreach (float a in streetLines)
+            foreach (float b in streetLines)
+                if (Mathf.Abs(p.x - a) < JunctionClear && Mathf.Abs(p.z - b) < JunctionClear) return true;
+        return false;
+    }
+
     float Nearest(float v)
     {
         float best = streetLines[0];
