@@ -77,6 +77,7 @@ class Settings:
     rth: bool = False                   # 출발점 복귀: 생존자 모두 확정 / 시간 한도 / 탐색 끝이면 출발점으로 돌아와 정지 (drive일 때, 2026-12-07~)
     mission_time: float = 0.0           # 임무 시간 한도 (초, 0 = 없음). 남은 시간이 복귀 예상 시간보다 작아지면 복귀
     expected_survivors: int = 0         # 신고된 요구조자 수 (0 = 모름). 확정 수가 이만큼이면 복귀
+    exit_on_home: float = 5.0           # 출발점 도착(임무 끝) 뒤 이 초만큼 더 녹화하고 프로그램 종료, 로봇은 그 자리에 정지 (0 = 계속 대기, 2026-12-08~)
 
     # 로깅
     log_level: str = "INFO"

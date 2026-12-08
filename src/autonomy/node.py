@@ -34,6 +34,7 @@ class AutonomyNode:
         self.local = local
         self.survivor_check = survivor_check
         self.explorer: Explorer | None = None
+        self.home_at: float | None = None                   # 출발점에 도착(임무 끝)한 시각 (time.monotonic, 파이프라인이 종료 판단에 씀)
         self.source = source
         self.cell = cell
         self.record = record
@@ -63,16 +64,22 @@ class AutonomyNode:
         self._thread.start()
         log.info("자율주행 노드 시작: 지도 %s/live.png", AUTONOMY_DIR)
 
-    def stop(self) -> None:
+    def stop(self, release: bool = True) -> None:
+        """release=False: 임무 끝(출발점 도착)으로 종료 → 정지만 보내고 제어는 반납하지 않음.
+        반납하면 Unity가 자체 탐색으로 다시 움직이고, 안 하면 명령이 끊긴 채(cmdTimeout) 그 자리에 정지해 있음."""
         self._stop.set()
         self._thread.join(timeout=3)
         if self.explorer:
-            self.explorer.stop()                    # 로봇 정지 + 제어 반납 (Unity 자체 탐색으로)
+            if release:
+                self.explorer.stop()                # 로봇 정지 + 제어 반납 (Unity 자체 탐색으로)
+            else:
+                self.source.send_json({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
         self._finish()
 
     def _new_run(self) -> None:
         """Unity가 새로 접속(= 새 Play)하면 지도와 녹화를 새로 시작."""
         self._finish()
+        self.home_at = None
         self.session = MappingSession(self.cell, ekf=self.ekf)
         if self.drive:
             self.explorer = Explorer(self.source.send_json, local=self.local)
@@ -87,6 +94,13 @@ class AutonomyNode:
         if self.record:
             self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")
             log.info("센서 녹화: %s", self.recorder.path)
+
+    def _log_mission(self, confirmed, t: float) -> None:
+        ex = self.explorer
+        n = ex._count_people(confirmed) if confirmed is not None else 0
+        reason = {"all_found": "생존자 모두 확정", "time": "시간 한도", "explored": "탐색 끝"}.get(ex.rth_reason, ex.rth_reason)
+        log.info("임무 끝: 복귀 이유 %s, %s, 전체 %.0f초, 확정 %d명 (신고 %s명)", reason, ex.home_how, t - ex._t_start, n,
+                 ex.expected_survivors if ex.expected_survivors is not None else "-")
 
     def _finish(self) -> None:
         if self.session.scans:
@@ -165,6 +179,9 @@ class AutonomyNode:
                     self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
                                        low_pts=self.session.low_points(), suspects=sus, confirmed=conf)
                     self.session.overlay = self.explorer
+                    if self.explorer.mode == "home" and self.home_at is None:
+                        self.home_at = time.monotonic()
+                        self._log_mission(conf, latest.t)
                 except Exception:
                     self._error("운전")
                     self.source.send_json({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})   # 운전 계산 실패 → 정지 명령

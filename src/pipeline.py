@@ -100,6 +100,7 @@ class Pipeline:
     def run(self, seconds: float | None = None) -> None:
         t_start = time.perf_counter()
         t_report, n_report, ms_report = t_start, 0, 0.0
+        mission_end = False
         with self.source:
             log.info("파이프라인 시작: %s (Ctrl+C로 종료)", self.source.name)
             if self.autonomy:
@@ -107,6 +108,11 @@ class Pipeline:
             try:
                 while self.source.is_open:
                     if seconds and time.perf_counter() - t_start > seconds:
+                        break
+                    home_at = self.autonomy.home_at if self.autonomy else None
+                    if home_at is not None and self.settings.exit_on_home > 0 and time.monotonic() - home_at >= self.settings.exit_on_home:
+                        log.info("임무 끝 (출발점 도착 %.0f초 뒤): 파이프라인 종료, 로봇은 출발점에 정지", self.settings.exit_on_home)
+                        mission_end = True
                         break
                     if self.is_unity:
                         for ev in self.source.poll_events():
@@ -129,7 +135,7 @@ class Pipeline:
                 log.info("사용자 종료")
             finally:
                 if self.autonomy:
-                    self.autonomy.stop()
+                    self.autonomy.stop(release=not mission_end)
         log.info("파이프라인 종료: %s", self.stats)
 
     def process(self, frame: np.ndarray) -> list[Detection]:
