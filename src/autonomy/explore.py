@@ -114,7 +114,14 @@ class Explorer:
         self.home_r = 1.0                        # 출발점 이 거리(m) 안이면 도착
         self.home: np.ndarray | None = None
         self.home_how: str | None = None         # 도착 방식: "도착" / "출발점 근처 막힘 (...)"
-        self.mode = "explore"                    # explore → return → home
+        self.mode = "explore"                    # explore → return → (park) → home
+        # 임무 끝 주차 (2026-12-08): 출발점에 도착한 뒤 park_xy(지도 좌표, 임무 정보 = 지휘소가 정한 대기 장소)로 옮겨 정지.
+        # Unity 출발점이 구급차가 기지를 오가는 교차로라, 임무 끝나고 그 자리에 서 있으면 복귀 구급차가 1116초 막힘.
+        # 라이다 지도로 '벽 옆'을 고르는 방식은 출발점 주변이 트인 곳이라 도로 한가운데를 골라 쓰지 않음.
+        self.park_xy: np.ndarray | None = None   # None = 출발점에 그대로 정지 (예전 동작)
+        self.park_timeout = 90.0                 # 주차 이동 최대 시간 (초). 넘으면 그 자리에 정지
+        self.park_how: str | None = None
+        self._t_park: float | None = None
         self.rth_reason: str | None = None       # all_found / time / explored
         self.home_eta: float | None = None       # 최근 복귀 예상 시간 (초)
         self._t_eta = -1e9
@@ -297,15 +304,56 @@ class Explorer:
                  "explored": "탐색 끝"}[reason], now - self._t_start, f"{self.home_eta:.0f}" if self.home_eta is not None else "-")
 
     def _arrive(self, now: float, d: float, why: str) -> Command:
-        self.mode, self.finished = "home", True
         self.home_how = why
         log.info("출발점 %s: 복귀 %.0f초 (전체 %.0f초), 남은 거리 %.2f m", why, now - self._t_return, now - self._t_start, d)
         self.plan = None
         self.follower.set_path([])
         self._escape_until = -1.0
+        if self.park_xy is not None and self.mode == "return":
+            self.mode, self._t_park, self._t_plan = "park", now, -1e9
+            log.info("주차 위치 (%.1f, %.1f)로 이동 (출발점 자리를 비움)", *self.park_xy)
+            return self._send(Command(0.0, 0.0))
+        return self._halt()
+
+    def _halt(self) -> Command:
+        self.mode, self.finished = "home", True
+        self.plan = None
+        self.follower.set_path([])
         self.last_cmd = Command(0.0, 0.0, done=True)
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
         return self.last_cmd
+
+    def _parked(self, now: float, why: str) -> Command:
+        d = float(np.hypot(*(self._last_xy - self.park_xy))) if self._last_xy is not None else float("nan")
+        self.park_how = f"{why}, 주차 위치까지 {d:.2f} m"
+        log.info("주차 끝: %s (%.0f초)", self.park_how, now - self._t_park)
+        return self._halt()
+
+    def _park_step(self, grid, pose, scan, now, tracks, bumps) -> Command:
+        d = float(np.hypot(*(pose[:2] - self.park_xy)))
+        if d < self.home_r:
+            return self._parked(now, "도착")
+        if now - self._t_park > self.park_timeout:
+            return self._parked(now, f"{self.park_timeout:.0f}초 안에 못 감")
+        if self.plan is None or self.plan.goal is None or now - self._t_plan > self.replan_every:
+            self._t_plan = now
+            p = self.planner.plan_to(grid, pose, self.park_xy)
+            if p.goal is None:
+                return self._parked(now, f"경로 없음 ({p.reason})")
+            self.plan = p
+            self.follower.set_path(p.path)
+        cmd = self.follower.step(pose, scan, tracks, bumps)
+        if cmd.done:                             # 경로 끝 = 주차 위치에서 가장 가까운 주행 가능 칸
+            return self._parked(now, "도착 (가장 가까운 주행 가능 칸)")
+        if cmd.blocked and not cmd.dynamic:
+            if self._t_block is None:
+                self._t_block = now
+            elif now - self._t_block > self.block_replan:
+                self._t_block = None
+                self.plan = None
+        else:
+            self._t_block = None
+        return self._send(cmd)
 
     def _return_step(self, grid, pose, scan, now, tracks, bumps) -> Command:
         d = float(np.hypot(*(pose[:2] - self.home)))
@@ -351,6 +399,9 @@ class Explorer:
     def _fail_goal(self, now: float, why: str) -> None:
         if self.check is not None:               # 확인하러 가다가 막힘·진척 없음 → 확인만 끝내고 경계는 블랙리스트하지 않음
             self._end_check(now, False, why)
+            return
+        if self.mode == "park":                  # 주차 중 막힘·진척 없음: 그 자리에 정지 (출발점은 이미 비켰거나 비키는 중)
+            self._parked(now, f"막힘 ({why})")
             return
         if self.mode == "return":                # 출발점은 블랙리스트하지 않음: 경로만 다시 (부딪힌 곳은 이미 장애물로 표시됨)
             if self._last_xy is not None and np.hypot(*(self._last_xy - self.home)) < self.home_done_r:
@@ -524,12 +575,14 @@ class Explorer:
             self.send({"type": "cmd_vel", "lin": round(self.last_cmd.lin, 3), "ang": round(self.last_cmd.ang, 3)})
             return self.last_cmd
 
-        if self.check is None and (self.mode == "explore" or self.rth_reason == "explored"):
+        if self.check is None and (self.mode == "explore" or (self.mode == "return" and self.rth_reason == "explored")):
             self._start_check(pose, now, suspects)     # 복귀 중엔 탐색이 끝나서 돌아오는 경우만 남은 의심 위치 확인
         if self.check is not None:
             return self._check_step(grid, pose, scan, now, tracks, bumps, suspects, confirmed)
         if self.mode == "return":
             return self._return_step(grid, pose, scan, now, tracks, bumps)
+        if self.mode == "park":
+            return self._park_step(grid, pose, scan, now, tracks, bumps)
 
         need = (self.plan is None or self.plan.goal is None or now - self._t_plan > self.replan_every)
         if self.plan is not None and self.plan.goal is not None and now - self._t_goal > self.goal_timeout:

@@ -94,7 +94,8 @@ class Pipeline:
                                          drive=self.settings.drive, local=self.settings.local_planner,
                                          survivor_check=self.settings.survivor_check, rth=self.settings.rth,
                                          mission_time=self.settings.mission_time or None,
-                                         expected_survivors=self.settings.expected_survivors or None)
+                                         expected_survivors=self.settings.expected_survivors or None,
+                                         park_xy=self.settings.park_xy)
 
     # ── 실행 ──
     def run(self, seconds: float | None = None) -> None:

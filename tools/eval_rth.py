@@ -32,8 +32,9 @@ CONFIGS = {
     "time-slip": dict(seconds=400, mission_time=240, slip=6, ekf=True),
     "found": dict(seconds=800, mission_time=600, people=True, check=True),
     "explored": dict(seconds=900),
+    "time-park": dict(seconds=400, mission_time=240, park=(4.0, 0.0)),     # 복귀 뒤 출발점에서 4 m 옆으로 주차 (2026-12-08)
 }
-KEYS = ("rth_reason", "home_how", "t_return", "t_home", "home", "in_time", "home_err", "eta", "return_dist", "cov", "found", "people", "false_conf", "coll_static")
+KEYS = ("rth_reason", "home_how", "t_return", "t_home", "home", "in_time", "home_err", "eta", "return_dist", "cov", "found", "people", "false_conf", "coll_static", "park_how", "park_err")
 
 
 def one(args):

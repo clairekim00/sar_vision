@@ -27,9 +27,10 @@ log = logging.getLogger("sar_vision.autonomy")
 class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
-                 mission_time: float | None = None, expected_survivors: int | None = None):
+                 mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = ""):
         self.drive = drive
         self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
+        self.park_xy = [float(v) for v in park_xy.split(",")] if park_xy.strip() else None
         self.ekf = ekf
         self.local = local
         self.survivor_check = survivor_check
@@ -88,8 +89,12 @@ class AutonomyNode:
             self.explorer.verify = self.survivor_check == "verify"
             self.explorer.rth, self.explorer.mission_time = self.rth, self.mission_time
             self.explorer.expected_survivors = self.expected_survivors
+            if self.rth and self.park_xy is not None:
+                import numpy as np
+                self.explorer.park_xy = np.array(self.park_xy, float)
             if self.rth:
-                log.info("출발점 복귀 켬: 시간 한도 %s초, 신고 인원 %s명", self.mission_time or "-", self.expected_survivors or "-")
+                log.info("출발점 복귀 켬: 시간 한도 %s초, 신고 인원 %s명, 끝나면 주차 %s", self.mission_time or "-", self.expected_survivors or "-",
+                         self.park_xy or "안 함 (출발점에 정지)")
             log.info("경계 탐색 운전 시작: 스캔 정합 지도로 목표를 정해 로봇을 직접 운전 (지역 회피 %s)", self.local)
         if self.record:
             self.recorder = Recorder(AUTONOMY_DIR / f"run_{datetime.now():%Y%m%d_%H%M%S}.sarlog")
@@ -99,8 +104,8 @@ class AutonomyNode:
         ex = self.explorer
         n = ex._count_people(confirmed) if confirmed is not None else 0
         reason = {"all_found": "생존자 모두 확정", "time": "시간 한도", "explored": "탐색 끝"}.get(ex.rth_reason, ex.rth_reason)
-        log.info("임무 끝: 복귀 이유 %s, %s, 전체 %.0f초, 확정 %d명 (신고 %s명)", reason, ex.home_how, t - ex._t_start, n,
-                 ex.expected_survivors if ex.expected_survivors is not None else "-")
+        log.info("임무 끝: 복귀 이유 %s, %s, 주차 %s, 전체 %.0f초, 확정 %d명 (신고 %s명)", reason, ex.home_how, ex.park_how or "안 함",
+                 t - ex._t_start, n, ex.expected_survivors if ex.expected_survivors is not None else "-")
 
     def _finish(self) -> None:
         if self.session.scans:

@@ -462,7 +462,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
         people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
         slip_scale: float = 1.0, imu_scale: float = 1.0, rth: bool = False, mission_time: float | None = None,
-        expected: int | None = None) -> dict:
+        expected: int | None = None, park: tuple[float, float] | None = None) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
@@ -524,11 +524,13 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                     m = compose(sess.pose["slam"], np.array([fx, ly, 0.0]))         # 실제처럼 스캔 정합 위치로 지도 좌표
                     sess.locator.map.add(float(m[0]), float(m[1]), cf, rg, sim.t, fid)
             sus, conf = sess.locator.map.suspects()
+        if park is not None and ex.park_xy is None and ex.home is not None:
+            ex.park_xy = ex.home + np.asarray(park, float)          # 출발점 기준 주차 위치 (임무 정보)
         c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth else None,
                     suspects=sus if check else None, confirmed=conf if (check or rth) else None)
         if rth and rth_d0 is None and ex.mode != "explore":
             rth_d0 = sess.distance
-        if rth and t_home is None and ex.mode == "home":
+        if rth and t_home is None and ex.mode in ("park", "home"):     # 출발점 도착 시각 (주차 이동은 빼고)
             t_home = sim.t
         if check and ex.finished and ex.check is None:
             ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, suspects=sus, confirmed=conf)   # 탐색이 끝나도 남은 의심 위치 확인
@@ -565,8 +567,10 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                  "방향 RMSE 주행 기록 %.1f° / 엔코더+자이로 %.1f° / 스캔 정합 %.1f°", " + EKF" if ekf else "",
                  sim.slip_time, res["odom_rmse"], res["fused_rmse"], res["slam_rmse"], res["odom_yaw_rmse"], res["fused_yaw_rmse"], res["slam_yaw_rmse"])
     if rth:
-        res.update(rth_reason=ex.rth_reason, home_how=ex.home_how, t_return=ex._t_return, eta=ex.home_eta, t_home=t_home, home=ex.mode == "home",
+        res.update(rth_reason=ex.rth_reason, home_how=ex.home_how, t_return=ex._t_return, eta=ex.home_eta, t_home=t_home, home=ex.mode in ("park", "home"),
                    home_err=float(np.hypot(*(sim.pose[:2] - start_xy))),           # 정답 위치로 잰 출발점과의 거리 (채점용)
+                   park_how=ex.park_how,
+                   park_err=float(np.hypot(*(sim.pose[:2] - start_xy - np.asarray(park, float)))) if park is not None else None,
                    return_dist=(sess.distance - rth_d0) if rth_d0 is not None else None,
                    in_time=(t_home is not None and (mission_time is None or t_home <= mission_time)))
         log.info("출발점 복귀: 이유 %s, 시작 %s초, 도착 %s초, 복귀 주행 %s m, 정답 기준 출발점과 거리 %.2f m%s", ex.rth_reason,
@@ -628,10 +632,11 @@ if __name__ == "__main__":
     ap.add_argument("--rth", action="store_true", help="출발점 복귀 (모든 생존자 확정 / 시간 한도 / 탐색 끝)")
     ap.add_argument("--mission-time", type=float, default=None, help="임무 시간 한도 (초, --rth와 같이)")
     ap.add_argument("--expected", type=int, default=None, help="신고된 요구조자 수 (기본: --people이면 실제 인원)")
+    ap.add_argument("--park", type=float, nargs=2, default=None, metavar=("DX", "DY"), help="복귀 뒤 출발점 기준 이 위치로 옮겨 주차 (--rth와 같이)")
     a = ap.parse_args()
     setup_logging("INFO")
     if a.compare:
         compare(a.seeds, a.seconds, not a.no_agents)
     else:
         run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth, people=a.people, check=a.check, verify=a.verify, slip=a.slip, ekf=a.ekf,
-            rth=a.rth, mission_time=a.mission_time, expected=a.expected)
+            rth=a.rth, mission_time=a.mission_time, expected=a.expected, park=a.park)
