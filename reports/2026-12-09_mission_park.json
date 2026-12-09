@@ -1,0 +1,45 @@
+[
+ {
+  "file": "run_20261209_194708.sarlog",
+  "duration": 252.6,
+  "people": 8,
+  "found": 3,
+  "false": 1,
+  "false_t": [
+   157.6
+  ],
+  "found_t": {
+   "Person_00_Sitting": null,
+   "Person_01_LyingFront_Buried": 24.9,
+   "Person_02_LyingBack_Indoor": 22.3,
+   "Person_03_LyingFront_Indoor": null,
+   "Person_04_Waving": null,
+   "Person_05_Curled": null,
+   "Person_06_LyingBack": null,
+   "Person_07_LyingFront": 219.0
+  },
+  "horizon": 600.0,
+  "found_by_horizon": 3,
+  "mean_find_time": null,
+  "last_find": 219.0,
+  "coverage_95": null,
+  "coverage_end": 0.576,
+  "curve": [
+   {
+    "t": 60,
+    "found": 2,
+    "coverage": 0.268
+   },
+   {
+    "t": 120,
+    "found": 2,
+    "coverage": 0.462
+   },
+   {
+    "t": 180,
+    "found": 2,
+    "coverage": 0.569
+   }
+  ]
+ }
+]

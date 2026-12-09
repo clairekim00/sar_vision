@@ -112,7 +112,8 @@ class Pipeline:
                         break
                     home_at = self.autonomy.home_at if self.autonomy else None
                     if home_at is not None and self.settings.exit_on_home > 0 and time.monotonic() - home_at >= self.settings.exit_on_home:
-                        log.info("임무 끝 (출발점 도착 %.0f초 뒤): 파이프라인 종료, 로봇은 출발점에 정지", self.settings.exit_on_home)
+                        log.info("임무 끝 (출발점 도착 %.0f초 뒤): 파이프라인 종료, 로봇은 %s에 정지", self.settings.exit_on_home,
+                                 f"주차 위치 ({self.settings.park_xy})" if self.settings.rth and self.settings.park_xy else "출발점")
                         mission_end = True
                         break
                     if self.is_unity:
