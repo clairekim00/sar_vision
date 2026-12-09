@@ -47,13 +47,15 @@ class Plan:
 class FrontierPlanner:
     def __init__(self, robot_radius: float = 0.8, min_frontier: int = 4, size_gain: float = 0.3,
                  min_goal_dist: float = 1.5, blacklist_radius: float = 2.0, blacklist_sec: float = 120.0,
-                 lethal_radius: float = 0.5, inflation: float = 0.6, inflation_cost: float = 8.0):
+                 lethal_radius: float = 0.5, inflation: float = 0.6, inflation_cost: float = 8.0,
+                 deep_retry: bool = False, deep_min: float = 0.75):
         self.robot_radius = robot_radius
         self.lethal_radius, self.inflation, self.inflation_cost = lethal_radius, inflation, inflation_cost
         self.penalty: np.ndarray | None = None
         self.min_frontier = min_frontier
         self.size_gain = size_gain                 # 경계 칸 하나당 거리 m 할인 (큰 미탐색 영역 우선)
         self.min_goal_dist = min_goal_dist
+        self.deep_retry, self.deep_min = deep_retry, deep_min     # 와서 봤는데도 남은 경계: 경계 쪽 칸으로 한 번 더 (_deep_goal)
         self.blacklist_radius, self.blacklist_sec = blacklist_radius, blacklist_sec
         self.blacklist: list[tuple[np.ndarray, float, bool]] = []    # (위치, 시각, 실패로 포기했나 — False면 도착해서 넣은 것)
         self.bumps: list[np.ndarray] = []          # 라이다에 안 보이는데 부딪힌 곳 (낮은 잔해 등)
@@ -126,6 +128,22 @@ class FrontierPlanner:
                     best, bd = (nx, ny), dx * dx + dy * dy
         return best
 
+    def _deep_goal(self, mask: np.ndarray, reach: np.ndarray, dist: np.ndarray, grid: OccupancyGrid, pose: np.ndarray):
+        """경계 덩어리(mask) 근처 갈 수 있는 칸 중 경계에 가장 가까운 칸 (같으면 경로가 짧은 칸).
+        로봇이나 이미 도착했던 목표에서 deep_min m 안이면 None (더 다가갈 데가 없음 → 같은 목표 반복 방지)."""
+        ok = reach & np.isfinite(dist)
+        if not ok.any():
+            return None
+        ft = cv2.distanceTransform((~mask).astype(np.uint8), cv2.DIST_L2, 3)
+        score = np.where(ok, ft + 0.01 * np.where(ok, dist, 0.0), np.inf)
+        gy, gx = divmod(int(np.argmin(score)), grid.w)
+        xy = grid.origin + (np.array([gx, gy]) + 0.5) * grid.cell
+        if np.hypot(*(xy - pose[:2])) < self.deep_min:
+            return None
+        if any(not failed and np.hypot(*(xy - p)) < self.deep_min for p, _, failed in self.blacklist):
+            return None
+        return (gx, gy), xy, float(dist[gy, gx]) * grid.cell
+
     # ── 계획 ──
     def plan(self, grid: OccupancyGrid, pose: np.ndarray, now: float) -> Plan:
         self.blacklist = [b for b in self.blacklist if now - b[1] < self.blacklist_sec]
@@ -167,12 +185,23 @@ class FrontierPlanner:
                 continue
             xy = grid.origin + (np.array([gx, gy]) + 0.5) * grid.cell
             dm = float(d[gy, gx]) * grid.cell
+            # 바로 옆 경계이거나 이미 도착했던 목표 = 와서 봤는데도 남은 것 (벽 틈·문 너머처럼 안 보이는 곳) → 버림.
+            # deep_retry: 가까운 쪽 칸은 모퉁이 앞이라 너머가 안 보일 수 있음 → 경계에 가장 가까운 칸으로 한 번 더 (2026-12-09 좁은 통로).
+            # 방 세계 평가에서 low-depth·clean-depth가 나빠져 기본은 끔 (worklog 12-09)
+            retry = False
             if dm < self.min_goal_dist:
-                continue                                    # 바로 옆 경계: 와서 봤는데도 남은 것 (벽 틈·문 너머처럼 안 보이는 곳)
+                if not self.deep_retry:
+                    continue
+                retry = True
             near = [failed for p, _, failed in self.blacklist if np.hypot(*(xy - p)) < self.blacklist_radius]
-            if near:
+            if near and (any(near) or not self.deep_retry):
                 n_bl += any(near)                           # 실패로 포기한 목표만 '막힘'으로 셈 (도착해서 넣은 것은 볼 수 없는 곳)
                 continue
+            if retry or near:
+                deep = self._deep_goal(mask, reach, dist, grid, pose)
+                if deep is None:
+                    continue
+                (gx, gy), xy, dm = deep
             cands.append(Frontier((gx, gy), xy, len(xs), dm, dm - self.size_gain * len(xs) * grid.cell))
 
         if not cands:

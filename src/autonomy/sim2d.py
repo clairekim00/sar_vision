@@ -483,7 +483,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
         people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
         slip_scale: float = 1.0, imu_scale: float = 1.0, rth: bool = False, mission_time: float | None = None,
-        expected: int | None = None, park: tuple[float, float] | None = None, corridor: float | None = None) -> dict:
+        expected: int | None = None, park: tuple[float, float] | None = None, corridor: float | None = None, deep_retry: bool = False) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
@@ -492,7 +492,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     rth: 출발점 복귀. mission_time: 임무 시간 한도 (초), expected: 신고된 요구조자 수 (None이고 people이면 실제 인원 = 신고가 정확한 경우).
     rth면 seconds는 시뮬 상한 (복귀가 늦어지는 경우를 보려고 mission_time보다 넉넉히).
     corridor: 통로 폭(m)을 주면 방 세계 대신 좁은 통로 세계 (make_corridor_world). 움직이는 물체·사람·낮은 잔해 없음,
-    결과에 t_goal (끝 방에 처음 들어간 시각, 정답 위치로 채점)."""
+    결과에 t_goal (끝 방에 처음 들어간 시각, 정답 위치로 채점).
+    deep_retry: 와서 봤는데도 남은 경계를 경계 쪽 칸으로 한 번 더 (planner.py, 기본 끔)."""
     if corridor is not None:
         if people or low:
             raise ValueError("corridor 세계는 people·low를 지원하지 않음")
@@ -518,6 +519,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     ex = Explorer(lambda m: sent.append(m) or True, local=local,
                   follower=DWAFollower(**dwa_kw) if (dwa_kw and local == "dwa") else None)
     ex.check_enabled = check
+    ex.planner.deep_retry = deep_retry
     ex.verify, ex.survivors = verify, sess.locator.map
     if rth:
         ex.rth, ex.mission_time = True, mission_time
@@ -669,10 +671,11 @@ if __name__ == "__main__":
     ap.add_argument("--expected", type=int, default=None, help="신고된 요구조자 수 (기본: --people이면 실제 인원)")
     ap.add_argument("--park", type=float, nargs=2, default=None, metavar=("DX", "DY"), help="복귀 뒤 출발점 기준 이 위치로 옮겨 주차 (--rth와 같이)")
     ap.add_argument("--corridor", type=float, default=None, metavar="W", help="좁은 통로 세계 (폭 W m, 모퉁이 2개), 끝 방 도착 시각 t_goal")
+    ap.add_argument("--deep-retry", action="store_true", help="와서 봤는데도 남은 경계를 경계 쪽 칸으로 한 번 더 (모퉁이 너머 보기)")
     a = ap.parse_args()
     setup_logging("INFO")
     if a.compare:
         compare(a.seeds, a.seconds, not a.no_agents)
     else:
         run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth, people=a.people, check=a.check, verify=a.verify, slip=a.slip, ekf=a.ekf,
-            rth=a.rth, mission_time=a.mission_time, expected=a.expected, park=a.park, corridor=a.corridor)
+            rth=a.rth, mission_time=a.mission_time, expected=a.expected, park=a.park, corridor=a.corridor, deep_retry=a.deep_retry)
