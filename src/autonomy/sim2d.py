@@ -60,6 +60,27 @@ def make_world(size_m: float = 60.0, cell: float = 0.25, seed: int = 0) -> GtGri
     return GtGrid(np.array([0.0, 0.0]), cell, occ, 0.8)
 
 
+CORRIDOR_GOAL = (4.0, 31.0, 14.0, 41.0)     # 좁은 통로 세계의 끝 방 (x0, y0, x1, y1) — t_goal 채점용
+
+
+def make_corridor_world(width: float = 2.0, size_m: float = 60.0, cell: float = 0.25) -> GtGrid:
+    """좁은 통로 시나리오: 출발 방 → 가로 통로 → 위로 90° → 왼쪽으로 90° → 끝 방 (통로 약 80 m, 폭 width m).
+    차체 1.44 × 1.0 m라 제자리 회전에 약 1.75 m가 필요하다 → 폭을 이 근처로 두면 모퉁이에서 회전 처리가 성패를 가름."""
+    n = int(size_m / cell)
+    occ = np.ones((n, n), np.uint8)
+    h = width / 2
+
+    def free(x0, y0, x1, y1):
+        occ[int(round(y0 / cell)):int(round(y1 / cell)), int(round(x0 / cell)):int(round(x1 / cell))] = 0
+
+    free(3, 3, 13, 13)                       # 출발 방 (로봇 출발 8, 8)
+    free(13, 8 - h, 40 + h, 8 + h)           # 가로 통로 (y = 8)
+    free(40 - h, 8 - h, 40 + h, 36 + h)      # 세로 통로 (x = 40)
+    free(14, 36 - h, 40 + h, 36 + h)         # 가로 통로 (y = 36), 끝 방으로
+    free(*CORRIDOR_GOAL)                     # 끝 방
+    return GtGrid(np.array([0.0, 0.0]), cell, occ, 0.8)
+
+
 BLOCK_H = 0.55          # 이보다 높은 낮은 잔해는 차체(바닥에서 0.55 m 위부터)가 걸림. 낮은 것은 타고 넘음 (Unity RobotController.BodyHalf와 같음)
 
 
@@ -462,15 +483,23 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
         people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
         slip_scale: float = 1.0, imu_scale: float = 1.0, rth: bool = False, mission_time: float | None = None,
-        expected: int | None = None, park: tuple[float, float] | None = None) -> dict:
+        expected: int | None = None, park: tuple[float, float] | None = None, corridor: float | None = None) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
     ekf: 엔코더 + 자이로 EKF 예측을 스캔 정합 시작 위치로 (slip과 같이, IMU가 있어야 함).
     dwa_kw: DWAFollower 설정 (no_idle, eta_spread, rot_pen 등 — dwa.py).
     rth: 출발점 복귀. mission_time: 임무 시간 한도 (초), expected: 신고된 요구조자 수 (None이고 people이면 실제 인원 = 신고가 정확한 경우).
-    rth면 seconds는 시뮬 상한 (복귀가 늦어지는 경우를 보려고 mission_time보다 넉넉히)."""
-    world = make_world(seed=seed)
+    rth면 seconds는 시뮬 상한 (복귀가 늦어지는 경우를 보려고 mission_time보다 넉넉히).
+    corridor: 통로 폭(m)을 주면 방 세계 대신 좁은 통로 세계 (make_corridor_world). 움직이는 물체·사람·낮은 잔해 없음,
+    결과에 t_goal (끝 방에 처음 들어간 시각, 정답 위치로 채점)."""
+    if corridor is not None:
+        if people or low:
+            raise ValueError("corridor 세계는 people·low를 지원하지 않음")
+        world, agents = make_corridor_world(corridor), False
+    else:
+        world = make_world(seed=seed)
+    t_goal = None
     sim = Sim2D(world, seed=(seed + 1) if sim_seed is None else sim_seed, agents=make_agents() if agents else None,
                 low=make_low_debris(world, low, seed) if low else None,
                 people=make_people(world, seed=seed) if people else None,
@@ -538,6 +567,11 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         sess.overlay = ex
         for _ in range(2):                       # 라이다 10 Hz, 물리 20 Hz
             sim.move(cmd["lin"], cmd["ang"], dt / 2)
+        if corridor is not None:
+            gx0, gy0, gx1, gy1 = CORRIDOR_GOAL
+            if gx0 <= sim.pose[0] <= gx1 and gy0 <= sim.pose[1] <= gy1:
+                t_goal = sim.t
+                break                            # 통로 시나리오는 끝 방 도착이 목표 (탐색률은 안 봄)
         if int(sim.t * 10) % 300 == 0 and not quiet:
             sc = sess.scores()["gt"]
             timeline.append((sim.t, sc.known_m2))
@@ -550,6 +584,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
            "min_gap": sim.min_agent_gap, "low_contacts": sim.low_contacts,
            "coll_static": sim.collisions - sim.collisions_agent,          # 벽·잔해에 막힌 이동 (물체 제외)
            "t90": next((t for t, _, c in sess.timeline if c >= 0.9), float("nan")),   # 탐색률 90 % 도달 시각 (10초 단위)
+           **({"corridor": corridor, "t_goal": t_goal} if corridor is not None else {}),
            **({f"low_{k}": v for k, v in sess.low.score(sim.gt_low(), world).items()} if depth and sess.low is not None and sim.low is not None else {}),
            **ex.stats, **getattr(ex.follower, "stats", {})}
     for k, v in perr.items():
@@ -633,10 +668,11 @@ if __name__ == "__main__":
     ap.add_argument("--mission-time", type=float, default=None, help="임무 시간 한도 (초, --rth와 같이)")
     ap.add_argument("--expected", type=int, default=None, help="신고된 요구조자 수 (기본: --people이면 실제 인원)")
     ap.add_argument("--park", type=float, nargs=2, default=None, metavar=("DX", "DY"), help="복귀 뒤 출발점 기준 이 위치로 옮겨 주차 (--rth와 같이)")
+    ap.add_argument("--corridor", type=float, default=None, metavar="W", help="좁은 통로 세계 (폭 W m, 모퉁이 2개), 끝 방 도착 시각 t_goal")
     a = ap.parse_args()
     setup_logging("INFO")
     if a.compare:
         compare(a.seeds, a.seconds, not a.no_agents)
     else:
         run(a.seconds, a.seed, local=a.local, agents=not a.no_agents, low=a.low, depth=a.depth, people=a.people, check=a.check, verify=a.verify, slip=a.slip, ekf=a.ekf,
-            rth=a.rth, mission_time=a.mission_time, expected=a.expected, park=a.park)
+            rth=a.rth, mission_time=a.mission_time, expected=a.expected, park=a.park, corridor=a.corridor)
