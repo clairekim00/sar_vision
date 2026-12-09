@@ -104,9 +104,9 @@ class Pipeline:
         mission_end = False
         with self.source:
             log.info("파이프라인 시작: %s (Ctrl+C로 종료)", self.source.name)
-            if self.autonomy:
-                self.autonomy.start()
             try:
+                if self.autonomy:
+                    self.autonomy.start()      # try 안: 시작 중 Ctrl+C여도 finally의 stop()을 탐
                 while self.source.is_open:
                     if seconds and time.perf_counter() - t_start > seconds:
                         break

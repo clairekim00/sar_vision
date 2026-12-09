@@ -5,6 +5,12 @@
 
 표시: ✅ 성공 · ❌ 실패 · ❌→✅ 문제를 고쳐서 해결 · ⚠️ 남은 문제
 
+## 2026-12-09: 접속 대기 중 SIGINT로 안 끝나던 문제
+
+- ❌→✅ 원인: `tools/bg.sh`·`cmd &`(비대화형 셸 백그라운드)로 띄우면 SIGINT가 SIG_IGN으로 물려받아짐 → Python이 Ctrl+C 처리기를 안 걸어 `kill -INT`가 무시됨 (멈춘 스택: 메인 스레드 `UnitySource.read()` 대기, 예외 안 남). 포그라운드 실행은 원래도 2.3초에 종료. Unity 런처(`SarPythonLauncher.cs`)는 `bash -c "... exec python"` 포그라운드라 해당 없음.
+- 🛠️ `main.py`에서 SIGINT를 항상 `default_int_handler`로. `autonomy.start()`를 try 안으로 (시작 직후 신호에서 stop을 건너뛰고 트레이스백 나던 경쟁 1회 봄), `AutonomyNode.stop()`은 시작 안 된 스레드 join 안 함.
+- ✅ SIG_IGN 상태로 띄워 접속 대기 중 SIGINT 3/3 정상 종료 (1.1~1.8초, 코드 0), `bg.sh`로 띄워도 exit 0·"사용자 종료".
+
 ## 2026-12-08: Unity 구급차 교착 고침 (컴파일 통과, 주행 1회 교착 없음, 새 처리는 아직 안 쓰임)
 
 - 🔍 원인 (`sim/Logs/Editor.log`, 12-07 2회차 실행): 진입로 (-29, -29~-95)에서 구급차 11대가 500초 넘게 교착.

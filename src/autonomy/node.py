@@ -69,7 +69,8 @@ class AutonomyNode:
         """release=False: 임무 끝(출발점 도착)으로 종료 → 정지만 보내고 제어는 반납하지 않음.
         반납하면 Unity가 자체 탐색으로 다시 움직이고, 안 하면 명령이 끊긴 채(cmdTimeout) 그 자리에 정지해 있음."""
         self._stop.set()
-        self._thread.join(timeout=3)
+        if self._thread.ident is not None:     # start() 전에 멈춘 경우 join은 RuntimeError
+            self._thread.join(timeout=3)
         if self.explorer:
             if release:
                 self.explorer.stop()                # 로봇 정지 + 제어 반납 (Unity 자체 탐색으로)

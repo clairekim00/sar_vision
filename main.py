@@ -14,6 +14,7 @@
 from __future__ import annotations
 
 import argparse
+import signal
 from pathlib import Path
 
 from src.config import BASE_MODEL, DEFAULT_MODEL, UNITY_BRIDGE_DIR, Settings, setup_logging
@@ -110,4 +111,7 @@ def main() -> None:
 
 
 if __name__ == "__main__":
+    # 백그라운드(`tools/bg.sh`, `cmd &`)로 띄우면 SIGINT가 무시(SIG_IGN) 상태로 넘어와 Python이 Ctrl+C 처리기를 안 건다
+    # → 접속 대기 중 `kill -INT`로 안 끝남. 항상 KeyboardInterrupt로 받아 정상 종료 경로(자율주행 정지·녹화 닫기)를 타게 한다.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     main()
