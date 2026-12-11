@@ -63,7 +63,7 @@ class UnityBridge(Node):
     def publish_scan(self, s: Scan) -> None:
         stamp = self.get_clock().now().to_msg()
         m = LaserScan()
-        m.header.stamp, m.header.frame_id = stamp, "base_link"
+        m.header.stamp, m.header.frame_id = stamp, "laser_frame"
         m.angle_min, m.angle_increment = float(s.angle_min), float(s.angle_inc)
         m.angle_max = float(s.angle_min + s.angle_inc * (len(s.ranges) - 1))
         m.range_min, m.range_max = 0.05, float(s.range_max)
@@ -97,7 +97,7 @@ class UnityBridge(Node):
         stamp = self.get_clock().now().to_msg()
         for g, acc in samples:
             m = Imu()
-            m.header.stamp, m.header.frame_id = stamp, "base_link"
+            m.header.stamp, m.header.frame_id = stamp, "imu_link"
             m.orientation_covariance[0] = -1.0                # 방향은 안 줌 (자이로·가속도만)
             m.angular_velocity.z = float(g)
             m.angular_velocity_covariance[8] = 0.004 ** 2
@@ -147,7 +147,7 @@ class UnityBridge(Node):
         frame = self.src.read(timeout=0.0)
         if frame is not None:
             m = Image()
-            m.header.stamp, m.header.frame_id = self.get_clock().now().to_msg(), "camera"
+            m.header.stamp, m.header.frame_id = self.get_clock().now().to_msg(), "camera_link"
             m.height, m.width = frame.shape[:2]
             m.encoding, m.step = "bgr8", frame.shape[1] * 3
             m.data = frame.tobytes()

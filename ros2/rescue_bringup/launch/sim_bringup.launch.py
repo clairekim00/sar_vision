@@ -30,6 +30,11 @@ def generate_launch_description():
         Node(package="rescue_bringup", executable="unity_bridge_node", output="screen",
              parameters=[{"source": arg("source"), "sim_seed": arg("sim_seed"),
                           "slip_zones": arg("slip_zones"), "sim_rate": arg("sim_rate")}]),
+        # 센서 장착 위치 (Unity: LidarSensor.height 0.8 m·로봇 중심, IMU 로봇 중심, RobotCamera는 Pan/Tilt 위)
+        # shortcut: 카메라는 Pan/Tilt로 따로 돌지만 정면 고정으로 둠, 카메라 프레임을 RViz에 정확히 띄울 때 joint TF로 바꿈
+        *[Node(package="tf2_ros", executable="static_transform_publisher", name=f"tf_{child}",
+               arguments=["--x", x, "--y", "0", "--z", z, "--frame-id", "base_link", "--child-frame-id", child])
+          for child, x, z in (("laser_frame", "0", "0.8"), ("imu_link", "0", "0"), ("camera_link", "0.03", "1.48"))],
         Node(package="rescue_localization", executable="ekf_node", output="screen",
              parameters=[ekf_yaml], condition=LaunchConfigurationEquals("ekf", "custom")),
         Node(package="robot_localization", executable="ekf_node", name="ekf_filter_node", output="screen",
