@@ -130,6 +130,6 @@ sar_vision/
 라벨은 YOLO 형식으로, 한 줄에 객체 하나씩 적습니다.
 
 ```
-<class_id> <x_center> <y_center> <width> <height>   # 0~1로 정규화한 값
+<class_id> <x_center> <y_center> <width> <height>   # 0–1로 정규화한 값
 ```
 
