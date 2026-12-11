@@ -5,7 +5,7 @@
 
 표시: ✅ 성공 · ❌ 실패 · ❌→✅ 문제를 고쳐서 해결 · ⚠️ 남은 문제
 
-## 2026-12-11: 후진 막힘 감지 (실패, 되돌림), 기존 vs 궤도 특화 DWA 8시드 비교
+## 2026-12-11: 후진 막힘 감지 (실패, 되돌림), 기존 vs 궤도 특화 DWA 8시드 비교, ROS 2 토픽 이름 확정
 
 - ❌ 후진 명령(lin < −0.05)인데 3초 동안 제자리면 끼임으로 보고 뒤 두 모서리를 DWA 장애물로 60초 표시 (`Explorer._on_wedge`, 회전 반대 강제는 안 함). 통로 seed 0, 600초, deep_retry 켬
   - 2.5 m: 여전히 도착 못 함. 막힌 이동 7009 → 3376, 끼임 35, 끼임 반복 포기 11, 탐색률 54.0%
@@ -22,6 +22,8 @@
 
   - 슬립 있을 때 벽 막힘이 줄고 (29.1 → 0, 5.2 → 1.0) floor-ekf 갇힘 0. 슬립 없으면 seed 5 갇힘이 새로 생김. 주행 시간(t90)은 줄지 않음 (같거나 9–30초 느림)
   - → 12-07 (5시드 300초)과 같은 결론. 기본값은 그대로 끔 (Unity는 슬립 켬이라 켤지 Unity 확인 후 결정)
+- ✅ ROS 2 토픽 이름 확정 (sim2d 소스, `ros2 launch rescue_bringup sim_bringup.launch.py rviz:=false`): `ros2 topic hz` /scan 9.8, /wheel/odom 9.8, /imu/data 20, /tf 20, /map 2, /odometry/filtered 9.9, /slam/pose 9.8, /cmd_vel 9.8, /global_path 10 Hz. /tf는 odom→base_link (ekf_node), map→odom (custom_slam_node). /scan frame_id는 base_link (센서 static TF 없음 = 다음 항목). /camera/image_raw는 sim2d라 안 나옴 (Unity 소스에서만)
+  - 다이어그램과 다르던 것: DWA는 custom_planner_node 안 (custom_dwa_node는 자리만), /camera/depth·victim_detector·/victim_pose 발행자 없음, /slam/pose·/explore/status·/ground_truth/odom 빠져 있었음 → README·노션 다이어그램·노드 표를 실제 이름으로 고침
 
 ## 2026-12-09: 접속 대기 중 SIGINT로 안 끝나던 문제
 

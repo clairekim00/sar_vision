@@ -115,36 +115,33 @@ Unity 없이 닫힌 루프로 돌리는 시뮬레이터에서 기둥·잔해·�
 - [x] 궤도 슬립 모델 + IMU + EKF (2D 시뮬레이터·Unity)
 - [x] 임무 FSM: 탐색 → 생존자 확정 → 출발점 복귀
 - [ ] ROS 2 Jazzy 전환 — [`ros2/`](ros2/): 브리지·EKF·SLAM·플래너·임무 노드 동작, DWA·탐지 노드 분리 남음
-- [ ] 궤도형 특화 DWA (슬립 대응 설정이 슬립 없을 때 나빠져 기본값 보류)
+- [x] 궤도형 특화 DWA 비교: 슬립 있는 바닥에서 벽 막힘 29.1 → 0 (8시드), 슬립 없으면 나빠져 기본은 끔
 - [ ] RViz2에서 지도·위치·생존자 마커 표시
 
 <details>
-<summary>목표 ROS 2 구조</summary>
+<summary>ROS 2 구조 (토픽 이름은 실제 발행 기준, 2026-12-11 <code>ros2 topic list</code>로 확인)</summary>
 
 ```
-[ Unity 3D (재난 환경 & 탱크형 로봇) ]
-       │  (TCP 5005 → unity_bridge_node)
-       ├──► /wheel/odom      (nav_msgs/Odometry)      ──┐
-       ├──► /imu/data        (sensor_msgs/Imu)        ──┼─► [ 1. ekf_localization_node ]
-       │                                                │          │ (/odometry/filtered)
-       │                                                │          ▼
-       ├──► /scan            (sensor_msgs/LaserScan)  ──┼─► [ 2. custom_slam_node (직접 구현 스캔정합) ]
-       │                                                │          │ (/map, TF: map -> odom)
-       │                                                │          ▼
-       │                                                ├─► [ 3. mission_manager_node (FSM 상태제어) ]
-       │                                                │          │ (/goal_pose, /mission_state)
-       │                                                │          ▼
-       │                                                ├─► [ 4. custom_planner_node (Explore + Global) ]
-       │                                                │          │ (/global_path)
-       │                                                │          ▼
-       │                                                └─► [ 5. custom_dwa_node (궤도 특화 제어 + 탈출) ]
-       │                                                           │
-       │◄── /cmd_vel         (geometry_msgs/Twist)    ◄──────────┘
+[ Unity (source:=unity, TCP 5005) 또는 sim2d (source:=sim2d) ]
        │
-       ├──► /camera/image_raw (sensor_msgs/Image)     ──┐
-       └──► /camera/depth     (sensor_msgs/Image)     ──┴─► [ 6. victim_detector_node (YOLO + TF2) ]
-                                                                   │ (/victim_pose -> mission_manager & RViz2)
+[ unity_bridge_node ]
+       ├──► /wheel/odom   (nav_msgs/Odometry)  ──┐
+       ├──► /imu/data     (sensor_msgs/Imu)    ──┴─► [ ekf_node ] ──► /odometry/filtered, TF odom → base_link
+       │                                                  │
+       ├──► /scan         (sensor_msgs/LaserScan) ──────► [ custom_slam_node (스캔 정합) ] ──► /map, /slam/pose, TF map → odom
+       │                                                  │
+       │                                             [ mission_manager_node (FSM) ] ──► /mission_state, /goal_pose
+       │                                                  │      ▲ /explore/status
+       │                                                  ▼      │
+       │                                             [ custom_planner_node (경계 탐색 + Dijkstra + DWA) ] ──► /global_path
+       │◄── /cmd_vel      (geometry_msgs/Twist) ◄─────────┘
+       │
+       ├──► /camera/image_raw (sensor_msgs/Image) ──► [ victim_detector_node (예정) ] ──► /victim_pose (예정)
+       └──► /ground_truth/odom (평가 전용, 알고리즘 입력 아님)
 ```
+
+- DWA는 아직 `custom_planner_node` 안에서 돈다 (`custom_dwa_node`는 자리만). `/camera/depth`는 아직 발행 안 함
+- TF는 `map → odom → base_link`까지. 센서 static TF(`base_link → laser/imu/camera`)는 다음 단계
 
 </details>
 
