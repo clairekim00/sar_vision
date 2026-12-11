@@ -24,7 +24,7 @@
   - → 12-07 (5시드 300초)과 같은 결론. 기본값은 그대로 끔 (Unity는 슬립 켬이라 켤지 Unity 확인 후 결정)
 - ✅ ROS 2 토픽 이름 확정 (sim2d 소스, `ros2 launch rescue_bringup sim_bringup.launch.py rviz:=false`): `ros2 topic hz` /scan 9.8, /wheel/odom 9.8, /imu/data 20, /tf 20, /map 2, /odometry/filtered 9.9, /slam/pose 9.8, /cmd_vel 9.8, /global_path 10 Hz. /tf는 odom→base_link (ekf_node), map→odom (custom_slam_node). /scan frame_id는 base_link (센서 static TF 없음 = 다음 항목). /camera/image_raw는 sim2d라 안 나옴 (Unity 소스에서만)
   - 다이어그램과 다르던 것: DWA는 custom_planner_node 안 (custom_dwa_node는 자리만), /camera/depth·victim_detector·/victim_pose 발행자 없음, /slam/pose·/explore/status·/ground_truth/odom 빠져 있었음 → README·노션 다이어그램·노드 표를 실제 이름으로 고침
-- ✅ 센서 static TF (launch, `static_transform_publisher`): base_link → laser_frame (0, 0, 0.8 m = Unity `LidarSensor.height`, 로봇 중심), imu_link (0, 0, 0), camera_link (0.03, 0, 1.48 m, Pan/Tilt 회전은 무시한 근사). 브리지 frame_id: /scan laser_frame, /imu/data imu_link, /camera/image_raw camera_link. `view_frames`: map → odom → base_link → laser_frame·imu_link·camera_link, `tf2_echo map laser_frame` z 0.80. RViz2 캡처는 아직 (사용자 화면 필요)
+- ✅ 센서 static TF (launch, `static_transform_publisher`): base_link → laser_frame (0, 0, 0.8 m = Unity `LidarSensor.height`, 로봇 중심), imu_link (0, 0, 0), camera_link (0.03, 0, 1.48 m, Pan/Tilt 회전은 무시한 근사). 브리지 frame_id: /scan laser_frame, /imu/data imu_link, /camera/image_raw camera_link. `view_frames`: map → odom → base_link → laser_frame·imu_link·camera_link, `tf2_echo map laser_frame` z 0.80. RViz2 캡처 (sim2d 소스, WSLg): 빨간 라이다 점이 지도 벽과 겹침 확인 → `reports/img/2026-12-11_rviz_{1_start,2_scan_overlay,3_explore}.png`. 처음 캡처는 라이다 점이 흰색이라 지도 위에서 안 보였음 → 빨간색 0.12 m
 
 ## 2026-12-09: 접속 대기 중 SIGINT로 안 끝나던 문제
 
