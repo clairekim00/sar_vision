@@ -3,7 +3,7 @@
     ros2 launch rescue_bringup sim_bringup.launch.py                       # sim2d (Unity 없이)
     ros2 launch rescue_bringup sim_bringup.launch.py source:=unity         # Unity (TCP 5005)
     ros2 launch rescue_bringup sim_bringup.launch.py ekf:=robot_localization   # 설치돼 있으면 비교용
-    인자: source(sim2d|unity), ekf(custom|robot_localization), rviz(true|false), sim_seed, slip_zones, sim_rate
+    인자: source(sim2d|unity), ekf(custom|robot_localization), rviz(true|false), sim_seed, slip_zones, sim_rate, people(sim2d 요구조자·탐지)
 """
 
 from launch import LaunchDescription
@@ -26,10 +26,12 @@ def generate_launch_description():
         DeclareLaunchArgument("sim_seed", default_value="0"),
         DeclareLaunchArgument("slip_zones", default_value="6"),
         DeclareLaunchArgument("sim_rate", default_value="1.0"),
+        DeclareLaunchArgument("people", default_value="true"),
 
         Node(package="rescue_bringup", executable="unity_bridge_node", output="screen",
              parameters=[{"source": arg("source"), "sim_seed": arg("sim_seed"),
-                          "slip_zones": arg("slip_zones"), "sim_rate": arg("sim_rate")}]),
+                          "slip_zones": arg("slip_zones"), "sim_rate": arg("sim_rate"),
+                          "people": arg("people")}]),
         # 센서 장착 위치 (Unity: LidarSensor.height 0.8 m·로봇 중심, IMU 로봇 중심, RobotCamera는 Pan/Tilt 위)
         # shortcut: 카메라는 Pan/Tilt로 따로 돌지만 정면 고정으로 둠, 카메라 프레임을 RViz에 정확히 띄울 때 joint TF로 바꿈
         *[Node(package="tf2_ros", executable="static_transform_publisher", name=f"tf_{child}",
@@ -41,6 +43,7 @@ def generate_launch_description():
              parameters=[ekf_yaml], remappings=[("odometry/filtered", "/odometry/filtered")],
              condition=LaunchConfigurationEquals("ekf", "robot_localization")),
         Node(package="rescue_localization", executable="custom_slam_node", output="screen"),
+        Node(package="rescue_perception", executable="victim_detector_node", output="screen"),
         Node(package="rescue_perception", executable="mission_manager_node", output="screen"),
         Node(package="rescue_navigation", executable="custom_planner_node", output="screen"),
         Node(package="rviz2", executable="rviz2", arguments=["-d", rviz_cfg], condition=IfCondition(arg("rviz"))),

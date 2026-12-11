@@ -6,6 +6,8 @@ source:=sim2d  Unity 없이 sim2d(2D 닫힌 루프 시뮬레이터)를 돌려 �
 발행: /scan (LaserScan, base_link), /wheel/odom (Odometry, odom → base_link, 엔코더 주행 기록),
       /imu/data (Imu — sim2d, 또는 Unity 스캔 패킷 꼬리의 IMU 샘플 2026-12-07~), /camera/image_raw (Image, unity만),
       /ground_truth/odom (정답 위치 — 평가·RViz 비교용, 알고리즘 입력으로 쓰지 않음)
+      sim2d만 (people:=true): /victim_detections (vision_msgs/Detection3DArray, base_link — sim2d 카메라 탐지 모델: 앞·왼쪽 m, 신뢰도),
+      /ground_truth/victims (MarkerArray, 정답 요구조자 위치 — 평가·RViz 비교용)
 구독: /cmd_vel (Twist) → Unity cmd_vel / sim2d 차체
 """
 
@@ -20,7 +22,10 @@ import rclpy  # noqa: E402
 from geometry_msgs.msg import Quaternion, Twist  # noqa: E402
 from nav_msgs.msg import Odometry  # noqa: E402
 from rclpy.node import Node  # noqa: E402
+from rclpy.qos import DurabilityPolicy, QoSProfile  # noqa: E402
 from sensor_msgs.msg import Image, Imu, LaserScan  # noqa: E402
+from vision_msgs.msg import Detection3D, Detection3DArray, ObjectHypothesisWithPose  # noqa: E402
+from visualization_msgs.msg import Marker, MarkerArray  # noqa: E402
 
 from src.autonomy.sensors import KIND_EVENT, KIND_SCAN, Scan  # noqa: E402
 
@@ -110,10 +115,17 @@ class UnityBridge(Node):
         from src.autonomy import sim2d
         seed = int(self.declare_parameter("sim_seed", 0).value)
         slip = int(self.declare_parameter("slip_zones", 6).value)
+        people = bool(self.declare_parameter("people", True).value)
         rate = float(self.declare_parameter("sim_rate", 1.0).value)     # 1.0 = 실시간, 2.0 = 2배속
         world = sim2d.make_world(seed=seed)
         self.sim = sim2d.Sim2D(world, seed=seed + 1, agents=sim2d.make_agents(),
-                               slip=sim2d.make_slip_zones(world, slip, seed) if slip else np.zeros(world.occ.shape, bool))
+                               slip=sim2d.make_slip_zones(world, slip, seed) if slip else np.zeros(world.occ.shape, bool),
+                               people=sim2d.make_people(world, seed=seed) if people else None)
+        if people:
+            self.pub_det = self.create_publisher(Detection3DArray, "/victim_detections", 10)
+            self.pub_gt_victims = self.create_publisher(
+                MarkerArray, "/ground_truth/victims", QoSProfile(depth=1, durability=DurabilityPolicy.TRANSIENT_LOCAL))
+            self.publish_gt_victims()
         self.create_timer(0.1 / rate, self.tick_sim2d)
         self.get_logger().info(f"sim2d seed {seed}, 미끄러운 구역 {slip}개, {rate}배속")
 
@@ -122,8 +134,42 @@ class UnityBridge(Node):
         self.publish_scan(s)
         self.publish_imu([(g, acc) for _, g, acc in self.sim.imu()])
         lin, ang = self.cmd_now()
-        for _ in range(2):                               # 라이다 10 Hz, 물리 20 Hz (sim2d.run과 같음)
+        for _ in range(2):                               # 라이다 10 Hz, 물리 20 Hz, 카메라 20 fps (sim2d.run과 같음)
             self.sim.move(lin, ang, 0.05)
+            if self.sim.people is not None:
+                self.publish_detections(self.sim.detect_people())
+
+    def publish_detections(self, dets) -> None:
+        """sim2d 탐지 [(앞 m, 왼쪽 m, 신뢰도, 거리)] → /victim_detections (base_link). 지도 좌표 변환·군집은 victim_detector_node."""
+        out = Detection3DArray()
+        out.header.stamp, out.header.frame_id = self.get_clock().now().to_msg(), "base_link"
+        for fx, ly, conf, _ in dets:
+            d = Detection3D()
+            d.header = out.header
+            d.bbox.center.position.x, d.bbox.center.position.y = fx, ly
+            h = ObjectHypothesisWithPose()
+            h.hypothesis.class_id, h.hypothesis.score = "person", conf
+            h.pose.pose.position.x, h.pose.pose.position.y = fx, ly
+            d.results.append(h)
+            out.detections.append(d)
+        self.pub_det.publish(out)
+
+    def publish_gt_victims(self) -> None:
+        """정답 요구조자 위치 (회색 원기둥, 평가·RViz 비교 전용).
+        shortcut: sim2d는 map 원점이 정답 좌표와 같아서(주행 기록이 정답 출발점에서 시작) 그대로 map 프레임에 그림, Unity 소스에 붙일 때는 정렬 필요"""
+        pts, _, real = self.sim.people
+        arr = MarkerArray()
+        for i, p in enumerate(pts[real]):
+            m = Marker()
+            m.header.frame_id, m.ns, m.id = "map", "gt_victims", i
+            m.type, m.action = Marker.CYLINDER, Marker.ADD
+            m.pose.position.x, m.pose.position.y, m.pose.position.z = float(p[0]), float(p[1]), 0.5
+            m.pose.orientation.w = 1.0
+            m.scale.x, m.scale.y, m.scale.z = 1.0, 1.0, 1.0
+            m.color.r = m.color.g = m.color.b = 0.6
+            m.color.a = 0.5
+            arr.markers.append(m)
+        self.pub_gt_victims.publish(arr)
 
     # ── unity ──
     def _init_unity(self) -> None:

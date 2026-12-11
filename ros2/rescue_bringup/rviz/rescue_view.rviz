@@ -69,6 +69,12 @@ Visualization Manager:
       Enabled: true
       Topic:
         Value: /victims
+    - Class: rviz_default_plugins/MarkerArray
+      Name: Ground truth victims (eval)
+      Enabled: true
+      Topic:
+        Value: /ground_truth/victims
+        Durability Policy: Transient Local
     - Class: rviz_default_plugins/TF
       Name: TF
       Enabled: true

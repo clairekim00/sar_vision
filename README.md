@@ -136,8 +136,9 @@ Unity 없이 닫힌 루프로 돌리는 시뮬레이터에서 기둥·잔해·�
        │                                             [ custom_planner_node (경계 탐색 + Dijkstra + DWA) ] ──► /global_path
        │◄── /cmd_vel      (geometry_msgs/Twist) ◄─────────┘
        │
-       ├──► /camera/image_raw (sensor_msgs/Image) ──► [ victim_detector_node (예정) ] ──► /victim_pose (예정)
-       └──► /ground_truth/odom (평가 전용, 알고리즘 입력 아님)
+       ├──► /camera/image_raw (sensor_msgs/Image)       (Unity만, 탐지 노드 연결은 예정)
+       ├──► /victim_detections (vision_msgs, sim2d) ──► [ victim_detector_node ] ──► /victims (RViz2 마커), /victim_pose → mission_manager
+       └──► /ground_truth/odom, /ground_truth/victims (평가 전용, 알고리즘 입력 아님)
 ```
 
 - DWA는 아직 `custom_planner_node` 안에서 돈다 (`custom_dwa_node`는 자리만). `/camera/depth`는 아직 발행 안 함
