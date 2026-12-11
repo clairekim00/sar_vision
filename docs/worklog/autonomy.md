@@ -29,6 +29,7 @@
   - ❌→✅ 처음엔 한 사람이 군집 여러 개로 확정돼 보고 16건 (진짜 5명, 1.3–2 m 간격 중복). 4 m 안 확정 군집을 한 사람으로 묶음 (`Explorer._count_people`과 같은 규칙) → 3배속 215초: **보고 5건 = 서로 다른 진짜 5/8명, 거짓 0, 위치 오차 평균 0.51 m·최대 0.92 m**
   - 주의: ament_python 패키지는 `--symlink-install`이어도 노드 파일을 복사 → 노드 고치면 다시 빌드 (처음 재실행은 옛 코드로 돎)
   - Unity 소스는 아직 (YOLO 탐지는 기존 `python main.py` 파이프라인에서만, /camera/image_raw → /victim_detections 연결 안 함). RViz2 마커 캡처는 사용자 화면 필요
+  - RViz2 캡처 (12-12, 2배속): `reports/img/2026-12-12_rviz_victims_{1_suspects,2_explore,3_confirmed}.png`. 3번에 확정 초록 구 1개 (관측 76)가 회색 정답 원기둥 위에 겹침, 노란 의심 후보는 잔해 미끼 포함 여럿
 
 ## 2026-12-09: 접속 대기 중 SIGINT로 안 끝나던 문제
 
