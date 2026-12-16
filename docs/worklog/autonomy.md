@@ -11,8 +11,12 @@
 - ✅ 2회차 (`SAR_EKF=1 SAR_RTH=1 SAR_MISSION_TIME=600 SAR_EXPECTED_SURVIVORS=8`, `run_20261217_062526`): 탐색률 100 % → 442초 탐색 끝으로 복귀 (예상 56초) → 468초 출발점 0.95 m 도착 → 주차 482초 → 자동 종료. 개입 0.
   - eval_mission: 7/8명 (00_Sitting 못 찾음), 마지막 발견 379.4초, 거짓 확정 1. 위치 오차 평균 0.17 m·최대 0.88 m, 부딪힘 1, 끼임 0. 루프 클로저 시도 56 / 성공 1 (FINDINGS 12-09와 같은 거부).
 - 버그 목록:
-  - ❌→✅ 구조대가 정탐 8건 중 6건에서 "현장에 조난자 없음": `RescueCrew.Taken`(static)이 Play 사이에 남아 이전 Play에서 이송한 사람을 건너뜀 (Editor.log Play별 좌표 대조, 6건 모두 이전 Play 출동과 같은 자리). Play 시작 때 `Taken`·`RescueVehicle.All`·`Rescuers` 비우게 고침 (Windows 동기화, Unity 컴파일·재실행 확인은 아직).
+  - ❌→✅ 구조대가 정탐 8건 중 6건에서 "현장에 조난자 없음": `RescueCrew.Taken`(static)이 Play 사이에 남아 이전 Play에서 이송한 사람을 건너뜀 (Editor.log Play별 좌표 대조, 6건 모두 이전 Play 출동과 같은 자리). Play 시작 때 `Taken`·`RescueVehicle.All`·`Rescuers` 비우게 고침 (Windows 동기화, Unity 컴파일 경고만).
   - 처음 적은 '알림 9건 > 실제 7명 = 중복'은 틀림: Unity 알림 9건 = 서로 다른 8명 + 오탐 1 (#8, 11 m). 7명은 Python 지도 기준 eval_mission이라 다른 지표. #6·#7은 4–5 m 떨어진 다른 사람.
+  - ✅ 고친 뒤 Play 2번 연속 (`tools/demo.sh`와 같은 설정, `run_20261217_065557`·`run_20261217_070539`): 구조대 탑승 Play 1 정탐 8/8, Play 2 정탐 8/8 (Play 1에서 이송한 사람도 다시 탑승), 오탐 확정만 '없음' (1건, 3건).
+    - Play 1: 시간 한도로 복귀 → 주차 0.95 m, 545초 끝. eval_mission 6/8, 거짓 확정 1.
+    - ⚠️ Play 2: 거짓 확정 2개가 신고 8명을 채워 351초 복귀 → 복귀 226초 (예상 87초), 출발점 2.28 m 앞 막힘으로 도착 처리, 주차도 막힘 (14.64 m 남음). 로그는 '주차 위치에 정지'로 잘못 찍힘. eval_mission 7/8, 거짓 확정 2.
+  - 🛠️ `tools/demo.sh`: 데모용 실행 한 줄 (EKF·복귀 켬, 한도 600초, 신고 8명). 기본값은 sim2d·평가와 맞추려고 그대로 꺼 둠.
   - ⚠️ 00_Sitting 못 찾음 (Python 지도 기준, 원인은 FINDINGS: 지면 투영에서 버려짐).
   - ⚠️ EKF·복귀 기본 꺼짐 → 데모 촬영 때 플래그를 빠뜨리기 쉬움.
   - ⚠️ 60–180초 발견 정체 (3명 그대로, 탐색률 35 → 60 %).

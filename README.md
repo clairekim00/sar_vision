@@ -154,6 +154,7 @@ Windows + WSL2(Ubuntu 24.04). Python은 WSL, Unity는 Windows에서 실행합니
 bash setup.sh && source .venv/bin/activate
 
 python main.py run --drive                 # Unity와 실시간 주행 (Unity에서 Play)
+tools/demo.sh                              # 데모용: EKF·출발점 복귀 켜고 주행 (끝나면 자동 종료)
 python main.py map --replay <녹화.sarlog>    # 녹화 재생으로 지도·위치 추정 (Unity 없이)
 python -m src.autonomy.sim2d --low 40 --depth   # Unity 없는 2D 닫힌 루프 시뮬레이터
 python tools/eval_sim2d.py                 # 여러 시드 평가
