@@ -32,3 +32,8 @@ datasets/
 
 # 백그라운드 작업 결과 (tools/bg.sh)
 .bg/
+
+# ROS 2 colcon 결과 (워크스페이스는 ~/rescue_tank_ws, ros2/ 안에서 빌드했을 때 대비)
+ros2/build/
+ros2/install/
+ros2/log/
