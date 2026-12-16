@@ -24,6 +24,15 @@ public class RescueCrew : MonoBehaviour
     public Transform Focus => transform;
 
     static readonly HashSet<Transform> Taken = new HashSet<Transform>();
+
+    // Play 모드 옵션이 도메인 재로드를 꺼서 static이 Play 사이에 남음 → 이전 Play에서 이송한 사람을 '조난자 없음'으로 판정 (2026-12-17)
+    [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.SubsystemRegistration)]
+    static void ResetStatics()
+    {
+        Taken.Clear();
+        RescueVehicle.All.Clear();
+        RescueVehicle.Rescuers.Clear();
+    }
     static readonly string[] WalkablePoses = { "Standing", "Waving", "Sitting" };
     const int GroundMask = ~(1 << SurvivorTracker.VictimLayer);
 
