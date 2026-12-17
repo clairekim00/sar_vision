@@ -723,6 +723,7 @@ public class RescueVehicle : MonoBehaviour
     {
         _yieldTo = v;
         _yieldTime = _yieldMoved = 0f;
+        _freeFail = "";
         HeldBy = null;
         Debug.Log($"[SAR] {name}: {v.name}와(과) 서로 막힘 → 우선순위가 낮아 갓길 쪽으로 비켜 줌");
     }
@@ -741,7 +742,17 @@ public class RescueVehicle : MonoBehaviour
                     (BodyGap(transform.position, f, v) > 3f && v.VehicleInPath(0f, v._shift) != this && VehicleInPath(0f, _shift) != v);
         if (gone || _yieldTime > 25f)
         {
-            if (!gone) Debug.Log($"[SAR] {name}: {v.name}에게 25초 비켜 줬지만 안 풀림 → 다시 시도");
+            if (!gone)
+            {
+                bool stuck = _yieldMoved < 0.5f;
+                Debug.Log($"[SAR] {name}: {v.name}에게 25초 비켜 줬지만 안 풀림 (물러난 거리 {_yieldMoved:0.0} m{(stuck ? $", 못 움직인 이유: {_freeFail}" : "")}) → 다시 시도");
+                // 한 걸음도 못 물러났으면 역할을 바꿔 상대가 비킴 (2026-12-17 Unity: 반대 차선의 추월 차가 0 m 비키기만 Play 끝까지 반복)
+                if (stuck && !v.Arrived && v._yieldTo == null)
+                {
+                    Debug.Log($"[SAR] {name}: 못 물러나서 {v.name}이(가) 대신 비켜 줌");
+                    v.StartYield(this);
+                }
+            }
             _yieldTo = null;
             _stuckTime = 0f;
             _cycleUntil = -1f;
@@ -760,6 +771,8 @@ public class RescueVehicle : MonoBehaviour
     }
 
     /// <summary>차체를 p(방향 f)에 둬도 되는지: 다른 구급차와 겹치지 않고(0.3 m, 멀어지는 건 허용), 로봇·사람·벽과 닿지 않음.</summary>
+    string _freeFail = "";                  // 진단용: FreeAt이 마지막으로 거부한 이유
+
     bool FreeAt(Vector3 p, Vector3 f)
     {
         Vector3 cur = transform.position, fc = Flat(Fwd).normalized;
@@ -767,15 +780,17 @@ public class RescueVehicle : MonoBehaviour
         {
             if (o == null || o == this) continue;
             float gNew = BodyGap(p, f, o);
-            if (gNew < 0.3f && gNew < BodyGap(cur, fc, o) - 1e-4f) return false;
+            if (gNew < 0.3f && gNew < BodyGap(cur, fc, o) - 1e-4f) { _freeFail = $"구급차 {o.name}"; return false; }
         }
         if (_robot != null && GapAt(p, f, _robot.transform.position, RobotHalfWidth) < robotStopGap &&
-            GapAt(p, f, _robot.transform.position, RobotHalfWidth) < GapAt(cur, fc, _robot.transform.position, RobotHalfWidth)) return false;
+            GapAt(p, f, _robot.transform.position, RobotHalfWidth) < GapAt(cur, fc, _robot.transform.position, RobotHalfWidth)) { _freeFail = "로봇"; return false; }
         float pn = PersonGap(p, f, out _);
-        if (pn < 0.3f && pn < PersonGap(cur, fc, out _)) return false;
-        // 벽·큰 잔해 (바닥에서 0.6 m 위, 사람 레이어 제외)
-        return !Physics.CheckBox(Flat(p) + Vector3.up * (_bodyY + 1.2f), new Vector3(HalfWidth, 0.6f, HalfLength),
-                                 Quaternion.LookRotation(f), GroundMask, QueryTriggerInteraction.Ignore);
+        if (pn < 0.3f && pn < PersonGap(cur, fc, out _)) { _freeFail = "사람"; return false; }
+        // 벽·큰 잔해 (바닥에서 0.6 m 위, 사람 레이어 제외). CheckBox와 같은 상자로 OverlapBox — 진단 로그에 물체 이름을 남기려고
+        var hits = Physics.OverlapBox(Flat(p) + Vector3.up * (_bodyY + 1.2f), new Vector3(HalfWidth, 0.6f, HalfLength),
+                                      Quaternion.LookRotation(f), GroundMask, QueryTriggerInteraction.Ignore);
+        if (hits.Length > 0) { _freeFail = $"벽·잔해 {hits[0].name}"; return false; }
+        return true;
     }
     float _backed;                          // 구조대원에게 길을 내주려고 물러난 거리
 
