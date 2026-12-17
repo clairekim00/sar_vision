@@ -1,0 +1,132 @@
+diff --git a/sim/Assets/Scripts/RescueVehicle.cs b/sim/Assets/Scripts/RescueVehicle.cs
+index 8dce2af..d8c783d 100644
+--- a/sim/Assets/Scripts/RescueVehicle.cs
++++ b/sim/Assets/Scripts/RescueVehicle.cs
+@@ -120,6 +120,31 @@ public class RescueVehicle : MonoBehaviour
+         _bodyY = transform.position.y;
+     }
+ 
++    /// <summary>
++    /// 차선을 옮기는 중이면 옮길 차선 위 LaneChangeLength m 앞 점 (짧게 차선 변경). 이미 그 차선(0.5 m 안)이거나
++    /// 마지막 구간·다음 지점이 가까우면 false. 멀리 있는 다음 지점을 바로 향하면 3.5 m 앞에서 옆으로 0.4 m만 움직여
++    /// 차선 가운데 선 로봇을 못 비켜 가 30–75초 기다림 (2026-12-17 Unity, 정지 로그 34줄 중 33줄).
++    /// </summary>
++    const float LaneChangeLength = 6f;
++    bool _changingLane;
++    bool LaneChangePoint(float shift, out Vector3 point)
++    {
++        point = default;
++        if (_i >= path.Count - 1) return false;
++        Vector3 t = LaneTarget(_i, shift);
++        Vector3 from = _i > 0 ? path[_i - 1] : _start;
++        Vector3 dir = Flat(path[_i] - from);
++        if (dir.sqrMagnitude < 0.01f) return false;
++        dir.Normalize();
++        Vector3 me = Flat(transform.position), ft = Flat(t);
++        float ahead = Vector3.Dot(ft - me, dir);
++        Vector3 beside = ft - dir * ahead;            // 옮길 차선 위 내 옆 점
++        if ((me - beside).magnitude < 0.5f || ahead < LaneChangeLength + 1f) return false;
++        point = beside + dir * LaneChangeLength;
++        point.y = t.y;
++        return true;
++    }
++
+     Vector3 LaneTarget(int i, float shift)
+     {
+         Vector3 from = i > 0 ? path[i - 1] : _start;
+@@ -213,6 +238,19 @@ public class RescueVehicle : MonoBehaviour
+     string _shiftFail = "";
+     RescueVehicle _passing;                 // 지금 비켜 지나가는 중인 차                 // 진단용: 마지막으로 차선 옮기기에 실패한 이유
+ 
++    /// <summary>
++    /// 내 차선 안(옆 reach 안), 앞 RobotBackupDistance m 안에 로봇이 있으면 true. 6 m 짧은 차선 변경으로도
++    /// 로봇과 안전 간격(robotStopGap 0.6 m)을 둘 수 없는 거리 → 차선을 옮기지 않고 먼저 후진 (2026-12-17).
++    /// </summary>
++    const float RobotBackupDistance = 6.5f;
++    bool RobotCloseInLane()
++    {
++        if (_robot == null) return false;
++        Vector3 d = Flat(_robot.transform.position) - Flat(transform.position), f = Flat(Fwd).normalized;
++        float ahead = Vector3.Dot(d, f), side = Vector3.Dot(d, Vector3.Cross(Vector3.up, f));
++        return ahead > 0f && ahead < RobotBackupDistance && Mathf.Abs(side) < HalfWidth + RobotHalfWidth + clearance;
++    }
++
+     bool TryShift(float shift)
+     {
+         var car = VehicleInPath(CarResumeMargin, shift, alongside: true, includeParked: true);
+@@ -226,11 +264,12 @@ public class RescueVehicle : MonoBehaviour
+         }
+         // 로봇·사람은 여유 없이 검사: 도로 한가운데 선 로봇과 반대 차선 중심은 2.4 m(차체 사이 0.7 m)라 지나갈 수 있음.
+         // 여유를 더하면 도로 위 조난자를 처치하는 구조대원 뒤에서 계속 서 있음 (2026-11-29). 실제 겹침은 이동 직전 안전장치가 막음.
+-        if (RobotInPath(0f, shift)) { _shiftFail = "반대 차선에 로봇"; return false; }
++        if (RobotInPath(0f, shift) || RobotCloseInLane()) { _shiftFail = "반대 차선에 로봇"; return false; }
+         if (CrewInPath(0f, shift)) { _shiftFail = "반대 차선에 구조대원"; return false; }
+         _shiftFail = "";
+         _shift = shift;
+         _shiftClear = 0f;
++        _changingLane = true;
+         return true;
+     }
+ 
+@@ -262,6 +301,13 @@ public class RescueVehicle : MonoBehaviour
+     {
+         Vector3 a = Flat(transform.position);
+         float walked = 0f;
++        if ((_changingLane || !Mathf.Approximately(shift, _shift)) && LaneChangePoint(shift, out var lc))
++        {
++            lc = Flat(lc);
++            if (DistToSegment(p, a, lc) < reach) return true;
++            walked = (lc - a).magnitude;
++            a = lc;
++        }
+         for (int k = _i; k < path.Count && walked < look; k++)
+         {
+             Vector3 b = Flat(LaneTarget(k, shift));
+@@ -362,6 +408,11 @@ public class RescueVehicle : MonoBehaviour
+             }
+ 
+         Vector3 target = LaneTarget(_i, _shift);
++        if (_changingLane)
++        {
++            if (LaneChangePoint(_shift, out var lc)) target = lc;
++            else _changingLane = false;
++        }
+         Vector3 to = target - transform.position;
+         to.y = 0;
+         bool last = _i == path.Count - 1;
+@@ -425,6 +476,7 @@ public class RescueVehicle : MonoBehaviour
+                 _passingVictim = null;
+                 _shift = 0f;
+                 _shiftClear = 0f;
++                _changingLane = true;
+             }
+         }
+         else _shiftClear = 0f;
+@@ -575,6 +627,11 @@ public class RescueVehicle : MonoBehaviour
+                 Waiting = false;
+                 _clearTime = ResumeDelay;
+             }
++            // 로봇이 내 차선 바로 앞(6.5 m 안)이라 못 비켜 가면 후진해서 거리를 벌림 (최대 5 m) — 짧은 차선 변경(6 m)으로도
++            // 로봇과 안전 간격(0.6 m)을 두고 지나가려면 로봇이 약 5.5 m 앞보다 멀어야 함 (2026-12-17 Unity: 3.5 m 앞 로봇에 75초 대기)
++            else if (Waiting && !_crewWait && _victimBlock == null && HeldBy == null && _stoppedTime > 3f &&
++                     !(shifted && _passingVictim != null) && _shiftFail == "반대 차선에 로봇" && _backed < 5f && RobotCloseInLane())
++                BackUp(dt);
+             // 목적지 근처(30 m)에서만 그 자리에 세움 — 멀리서 차선에 세우면 그 차가 뒤차를 또 막아 줄이 생김 (2026-11-29)
+             if (!Returning && _stoppedTime > 10f && RemainingDistance < 30f && CanParkHere())
+             {
+@@ -860,6 +917,7 @@ public class RescueVehicle : MonoBehaviour
+         if (Physics.Raycast(rear, -f, 1f, ~0, QueryTriggerInteraction.Ignore)) return;
+         if (_backed == 0f) Debug.Log(_victimBlock != null
+             ? $"[SAR] {name}: 길에 누운 조난자 {_victimBlock.name}을(를) 돌아가려고 후진"
++            : Waiting ? $"[SAR] {name}: 바로 앞 로봇을 비켜 가려고 후진"
+             : $"[SAR] {name}: 앞의 구조대원에게 길을 내주려고 후진");
+         _backed += 1.2f * dt;
+         transform.position = newPos;
+@@ -1051,6 +1109,7 @@ public class RescueVehicle : MonoBehaviour
+                   $"다른 구급차와 최소 간격 {(_minCarGap < float.MaxValue ? _minCarGap.ToString("0.00") + " m" : "없음")}{(_minCarGap <= 0f ? " (겹침!)" : "")}");
+         _minGap = _minCarGap = float.MaxValue;
+         _shift = 0f;
++        _changingLane = false;
+         if (Returning)
+         {
+             Debug.Log($"[SAR] {name}: 기지 도착");
