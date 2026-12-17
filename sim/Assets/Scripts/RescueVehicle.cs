@@ -562,6 +562,14 @@ public class RescueVehicle : MonoBehaviour
                 _crewWait = false;
                 _crewClear = ResumeDelay;
             }
+            // 로봇이 3초 넘게 길을 막으면 반대 차선으로 비켜 지나감 — 로봇도 구급차 앞에서 막혀 서로 기다리던 문제
+            // (2026-12-17 Unity: 복귀 로봇과 정면 대치로 복귀 226초 중 약 155초 손실)
+            if (Waiting && !_crewWait && _victimBlock == null && HeldBy == null && _stoppedTime > 3f && Mathf.Approximately(_shift, 0f) && TryShift(-2f * lane))
+            {
+                Debug.Log($"[SAR] {name}: 길에 있는 로봇을 반대 차선으로 비켜 지나감");
+                Waiting = false;
+                _clearTime = ResumeDelay;
+            }
             // 목적지 근처(30 m)에서만 그 자리에 세움 — 멀리서 차선에 세우면 그 차가 뒤차를 또 막아 줄이 생김 (2026-11-29)
             if (!Returning && _stoppedTime > 10f && RemainingDistance < 30f && CanParkHere())
             {
