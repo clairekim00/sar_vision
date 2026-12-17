@@ -36,7 +36,7 @@ python tools/eval_mission.py <녹화>                  # 임무 지표: 생존�
 - **커밋·PR 문구**: 커밋 끝에 `Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>`, PR 본문 끝에 `🤖 Generated with [Claude Code](https://claude.com/claude-code)`.
 - 긴 평가·시뮬레이션은 `tools/bg.sh NAME 명령...`으로 백그라운드에 돌리고, 끝난 뒤 `.bg/NAME.summary`만 읽는다. 중간에 반복해서 확인하지 않는다.
 - 이미 정리된 결론은 `docs/FINDINGS.md`에 있다. 같은 것을 다시 조사하지 않고, 새로 확정된 결론은 거기에 한 줄 추가한다.
-- 슬래시 명령: `/start` (하루 시작), `/investigate 문제` (조사만, 코드 수정 없음), `/wrapup` (WORKLOG 확인·커밋·PR).
+- 슬래시 명령: `/start` (하루 시작), `/investigate 문제` (조사만, 코드 수정 없음), `/wrapup` (WORKLOG 확인·main에 커밋·푸시).
 - 응답은 한국어.
 
 ## Notion 갱신 규칙
