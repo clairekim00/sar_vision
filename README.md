@@ -11,6 +11,10 @@ Unity 재난 시뮬레이션 × Python 자율주행 · 사람 탐지 — SLAM부
 ![YOLO11](https://img.shields.io/badge/YOLO11n-fine--tuned-00FFFF)
 ![ROS 2](https://img.shields.io/badge/ROS_2-Jazzy_(진행_중)-22314E?logo=ros&logoColor=white)
 
+<img src="reports/img/2026-12-17_demo.gif" width="100%" alt="Unity 시연: 로봇이 생존자를 탐지·확정하고 구조대에 위치를 보내는 장면">
+
+<sub>Unity 원테이크 시연 중 탐지 장면 (10초). YOLO 탐지 → 확정 → 구조대에 위치 전송</sub>
+
 <img src="reports/img/autonomy_pydrive_run_1205.png" width="100%" alt="정답 / 주행 기록만 / 스캔 정합 SLAM 경로 비교">
 
 <sub>Python이 직접 운전한 372 m 주행. <b>왼쪽</b> 정답 · <b>가운데</b> 바퀴 주행 기록만 (최대 18 m 어긋남) · <b>오른쪽</b> 직접 구현한 스캔 정합 SLAM (정답 경로와 거의 겹침)</sub>
