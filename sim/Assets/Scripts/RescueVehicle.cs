@@ -671,6 +671,9 @@ public class RescueVehicle : MonoBehaviour
                 float gNew = BodyGap(newPos, fNew, v), gCur = BodyGap(transform.position, fCur, v);
                 bool yieldsToMe = v.HeldBy == this || v._yieldTo == this;   // 상대가 나를 기다리거나 비켜 주는 중이면 닿지만 않게
                 float limit = yieldsToMe ? 0.05f : 0.3f;
+                // 순환 대기에서 먼저 가는 차는 순환에 든 차와 닿지만 않으면 감 — 0.3 m에 막혀 순환이 안 풀림
+                // (2026-12-18 5대 교착: 우회전하던 8의 뒤쪽이 반대 방향으로 선 10에 0.24 m, 더 돌면 0.03 m)
+                if (_cycleLeader && WaitsOnMe(v)) limit = 0f;
                 if (gNew < limit && gNew < gCur - 1e-4f)
                 {
                     if (HeldBy != v) Debug.Log($"[SAR] {name}: {v.name}에 너무 가까워 정지 (간격 {gCur:0.00} m)");
@@ -885,6 +888,13 @@ public class RescueVehicle : MonoBehaviour
             v = v.HeldBy;
         }
         return null;
+    }
+    /// <summary>v에서 HeldBy를 따라가면 나에게 오는지 (v가 직접·간접으로 나를 기다림).</summary>
+    bool WaitsOnMe(RescueVehicle v)
+    {
+        for (int k = 0; k < 12 && v != null; k++, v = v.HeldBy)
+            if (v == this) return true;
+        return false;
     }
     float _lastHardBlock = -99f;
     float _stoppedTime, _lastStopLog;       // 멈춰 서 있는 시간 (이유 상관없이)
