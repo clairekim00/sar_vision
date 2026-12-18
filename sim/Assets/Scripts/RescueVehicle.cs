@@ -163,7 +163,10 @@ public class RescueVehicle : MonoBehaviour
         Vector3 d = rp - Flat(transform.position);
         Vector3 f = Flat(Fwd).normalized;
         float ahead = Vector3.Dot(d, f);
-        if (Mathf.Abs(Vector3.Dot(d, Vector3.Cross(Vector3.up, f))) < reach &&
+        // 다음 지점이 차 뒤쪽(90° 넘게)이면 앞 검사는 빼고 경로만 봄 — 복귀 출발 때 갈 길과 반대인 정면 3.6 m 로봇에 105초 정지
+        // (2026-12-18 Ambulance_7). 돌면서 로봇 쪽으로 쓸고 가는 것은 이동 직전 안전장치(robotStopGap)가 막음.
+        bool turnAround = _i < path.Count && Vector3.Dot(Flat(LaneTarget(_i, shift)) - Flat(transform.position), f) < 0f;
+        if (!turnAround && Mathf.Abs(Vector3.Dot(d, Vector3.Cross(Vector3.up, f))) < reach &&
             ahead > -HalfLength && ahead < HalfLength + RobotHalfLength + 1.5f + extra) return true;
         return NearPath(rp, reach, LookDistance, shift);
     }
