@@ -566,12 +566,15 @@ public class RescueVehicle : MonoBehaviour
             // (2026-12-17 Unity: 복귀 로봇과 정면 대치로 복귀 226초 중 약 155초 손실)
             // 이미 반대 차선이면 원래 차선으로 돌아가 비켜 감 (12-17 Unity: 반대 차선에서 교차로의 로봇에 다시 막혀 55초 정지).
             // 누운 조난자를 비켜 가는 중이면 돌아가지 않음 (CrewInPath는 조난자를 안 봄)
+            // 비켜 간 뒤 RobotBypassMove m 움직이기 전에는 다시 옮기지 않음 — 로봇이 옆·뒤면 옮기자마자 안전장치(0.6 m)에 서서
+            // 3초마다 차선을 왕복함 (2026-12-17 sharp1217b: 363번). 그동안은 로봇이 비킬 때까지 기다림.
             bool shifted = !Mathf.Approximately(_shift, 0f);
-            if (Waiting && !_crewWait && _victimBlock == null && HeldBy == null && _stoppedTime > 3f &&
+            if (Waiting && !_crewWait && _victimBlock == null && HeldBy == null && _stoppedTime > 3f && _sinceBypass > RobotBypassMove &&
                 !(shifted && _passingVictim != null) && TryShift(shifted ? 0f : -2f * lane))
             {
                 Debug.Log($"[SAR] {name}: 길에 있는 로봇을 {(shifted ? "원래" : "반대")} 차선으로 비켜 지나감");
                 if (shifted) _passing = null;
+                _sinceBypass = 0f;
                 Waiting = false;
                 _clearTime = ResumeDelay;
             }
@@ -691,6 +694,7 @@ public class RescueVehicle : MonoBehaviour
         _stuckTime = Mathf.Max(0f, _stuckTime - dt);
         // 조난자 기록(_victimBlock)은 여기서 지우지 않음 — 조난자를 지나가거나 사라질 때만 (VictimStillAhead)
         if (_speedNow > 0.3f) _stoppedTime = _lastStopLog = 0f;
+        _sinceBypass += Vector3.Distance(Flat(newPos), Flat(transform.position));
         _heading = newHeading;
         transform.position = newPos;
     }
@@ -881,6 +885,8 @@ public class RescueVehicle : MonoBehaviour
     }
     float _lastHardBlock = -99f;
     float _stoppedTime, _lastStopLog;       // 멈춰 서 있는 시간 (이유 상관없이)
+    const float RobotBypassMove = 4f;       // 로봇을 비켜 차선을 옮긴 뒤 다시 옮기려면 이만큼 움직여야 함 (m)
+    float _sinceBypass = 99f;               // 마지막 로봇 비켜 가기 뒤 움직인 거리 (m)
 
     float _parkWait;
     bool _parkWaitLogged;
