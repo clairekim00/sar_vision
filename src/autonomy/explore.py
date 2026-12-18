@@ -108,6 +108,7 @@ class Explorer:
         self.expected_survivors: int | None = None   # 신고된 요구조자 수 (임무 정보). None = 인원 조건 없음
         self.rth_speed = 0.4                     # 복귀 시간 추정용 평균 속도 (m/s) — 처음 30초만. 그 뒤로는 지금까지 실제 평균 속도 (회전·회피 포함)
         self.home_done_r = 2.5                   # 출발점 근처 경로 끝(plan_to가 고른 주행 가능 칸)에 도착했으면 이 거리 안이면 도착으로 봄
+        self.rth_noplan_sec, self.rth_bump_clears = 10.0, 3   # 복귀 경로 없음이 이만큼 이어지면 복귀 중 부딪힘 점을 지움, 최대 횟수
         self.rth_margin, self.rth_buffer = 1.3, 20.0
         self.rth_eta_every = 5.0                 # 복귀 예상 시간을 다시 재는 주기 (초, Dijkstra 한 번)
         self.rth_merge_r = 4.0                   # 생존자 수를 셀 때 이 거리(m) 안 확정 군집은 한 사람 (localize.suspects의 sep과 같음)
@@ -129,7 +130,8 @@ class Explorer:
         self._odo, self._last_xy = 0.0, None     # 스캔 정합 위치로 잰 주행 거리 (평균 속도 추정용)
         self._t_return: float | None = None
         self._t_noplan: float | None = None
-        self.stats.update(rth_replans=0, rth_noplan=0)
+        self._rth_bump0, self._bump_clears = 0, 0    # 복귀 시작 때 부딪힘 점 수, 복귀 중 부딪힘 점을 지운 횟수
+        self.stats.update(rth_replans=0, rth_noplan=0, rth_bump_clears=0)
 
     def stop(self) -> None:
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -296,6 +298,7 @@ class Explorer:
         if self.check is not None and reason != "explored":
             self._end_check(now, False, "복귀 시작")
         self.mode, self.rth_reason, self._t_return = "return", reason, now
+        self._rth_bump0 = len(self.planner.bumps)
         self.plan = None
         self.follower.set_path([])
         self._t_plan = -1e9
@@ -368,6 +371,17 @@ class Explorer:
                 if self._t_noplan is None:
                     self._t_noplan = now
                     log.info("복귀 경로 없음: %s", p.reason)
+                elif (now - self._t_noplan > self.rth_noplan_sec and self._bump_clears < self.rth_bump_clears
+                      and len(self.planner.bumps) > self._rth_bump0):
+                    # 복귀 중 부딪힘 점이 길을 끊음 (라이다에 안 보이는 구급차 등, 움직였을 수 있음) → 복귀 중 것만 지우고 다시 계획
+                    # (2026-12-18 Unity: 영구 부딪힘 점 7개로 경로 없음, 23분 정지. 재생: 복귀 중 점을 빼면 79.2 m 경로)
+                    n = len(self.planner.bumps) - self._rth_bump0
+                    del self.planner.bumps[self._rth_bump0:]
+                    self._bump_clears += 1
+                    self.stats["rth_bump_clears"] += 1
+                    self._t_noplan = None
+                    log.info("복귀 경로 없음 %.0f초 → 복귀 중 부딪힘 점 %d개 지우고 다시 계획 (%d/%d번)", self.rth_noplan_sec, n,
+                             self._bump_clears, self.rth_bump_clears)
                 self.plan = None
                 self.follower.set_path([])
                 return self._send(Command(0.0, 0.0))
