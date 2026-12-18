@@ -34,6 +34,30 @@ public class RescueVehicle : MonoBehaviour
     public float SpeedNow => _speedNow;
     /// <summary>진행 방향 (차체 기울기 제외).</summary>
     public Vector3 Fwd => _heading * Vector3.forward;
+
+    /// <summary>
+    /// 수평 광선(o에서 d 방향)이 차체 바닥 사각형에 처음 닿는 거리 (안 닿거나 o가 차체 안이면 0). 라이다가 구급차를 보게 함.
+    /// 구급차에는 충돌체가 없어 로봇 라이다가 못 보고 부딪혀 가며 돌았음 (2026-12-18: 105·85·1406초 대기의 공통 원인).
+    /// 충돌체를 넣으면 바퀴 높이·후진·FreeAt·NavGrid 등 ~0 마스크 검사가 모두 바뀌어서 라이다에서만 따로 계산한다.
+    /// </summary>
+    public float RayHit(Vector3 o, Vector3 d, float max)
+    {
+        Vector3 f = Flat(Fwd).normalized, r = Vector3.Cross(Vector3.up, f), q = Flat(o) - Flat(transform.position);
+        float px = Vector3.Dot(q, r), pz = Vector3.Dot(q, f), dx = Vector3.Dot(d, r), dz = Vector3.Dot(d, f);
+        if (Mathf.Abs(px) < HalfWidth && Mathf.Abs(pz) < HalfLength) return 0f;
+        float t0 = 0f, t1 = max;
+        if (!Slab(px, dx, HalfWidth, ref t0, ref t1) || !Slab(pz, dz, HalfLength, ref t0, ref t1)) return 0f;
+        return t0;
+    }
+
+    static bool Slab(float p, float d, float h, ref float t0, ref float t1)
+    {
+        if (Mathf.Abs(d) < 1e-6f) return Mathf.Abs(p) <= h;
+        float a = (-h - p) / d, b = (h - p) / d;
+        if (a > b) { float t = a; a = b; b = t; }
+        t0 = Mathf.Max(t0, a); t1 = Mathf.Min(t1, b);
+        return t0 <= t1;
+    }
     /// <summary>현장에 세우는(세운) 자리 — 다른 구급차의 정차 위치를 정할 때 피한다.</summary>
     public Vector3 ParkSpot => Arrived || path.Count == 0 ? transform.position : path[path.Count - 1];
 

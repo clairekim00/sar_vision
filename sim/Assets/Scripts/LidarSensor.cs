@@ -264,6 +264,12 @@ public class LidarSensor : MonoBehaviour
                 if (_hits[k].collider.transform.IsChildOf(transform)) continue;    // 로봇 자기 몸
                 if (best == 0f || _hits[k].distance < best) best = _hits[k].distance;
             }
+            foreach (var v in RescueVehicle.All)                // 구급차는 충돌체가 없어 따로 (RescueVehicle.RayHit)
+            {
+                if (v == null || !v.isActiveAndEnabled) continue;
+                float t = v.RayHit(origin, dir, rangeMax);
+                if (t > 0f && (best == 0f || t < best)) best = t;
+            }
             if (best > 0f && _rng.NextDouble() < dropout) best = 0f;
             if (best > 0f) best = Mathf.Clamp(best + Gauss(rangeNoise), 0.05f, rangeMax);
             _ranges[i] = best;
