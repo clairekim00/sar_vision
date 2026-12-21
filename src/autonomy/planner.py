@@ -60,6 +60,7 @@ class FrontierPlanner:
         self.blacklist: list[tuple[np.ndarray, float, bool]] = []    # (위치, 시각, 실패로 포기했나 — False면 도착해서 넣은 것)
         self.bumps: list[np.ndarray] = []          # 라이다에 안 보이는데 부딪힌 곳 (낮은 잔해 등)
         self.low: np.ndarray | None = None         # 깊이 카메라가 본 낮은 장애물 칸 중심 (n, 2) — 매 스캔 새로 받음 (depth.py)
+        self.drop_specks = 0                       # >0: 이 칸 수 이하로 외따로 떨어진 장애물 덩어리는 빈 칸으로 봄 (복귀 경로 없음 때만, explore.py)
 
     # ── 입력 ──
     def add_blacklist(self, xy: np.ndarray, now: float, failed: bool = True) -> None:
@@ -73,7 +74,14 @@ class FrontierPlanner:
     def traversable(self, grid: OccupancyGrid) -> np.ndarray:
         """지날 수 있는 칸 (bool). 칸별 추가 비용은 self.penalty (0 = 장애물에서 충분히 멂)."""
         cls = grid.classify()
-        obst = (cls == OCC).astype(np.uint8)
+        occ = cls == OCC
+        free = cls == FREE
+        if self.drop_specks:
+            # 지나간 사람이 문에 남긴 한 칸짜리 자국이 길을 끊음 (2026-12-21 sim2d found-verify s3). 진짜 장애물이면 DWA가 라이다로 피함
+            _, lab, st, _ = cv2.connectedComponentsWithStats(occ.astype(np.uint8), connectivity=8)
+            speck = occ & (st[lab, cv2.CC_STAT_AREA] <= self.drop_specks)
+            occ, free = occ & ~speck, free | speck
+        obst = occ.astype(np.uint8)
         if self.bumps:
             c = grid.to_cell(np.array(self.bumps))
             ok = grid.in_bounds(c)
@@ -87,7 +95,7 @@ class FrontierPlanner:
         lethal = d < max(self.lethal_radius, grid.cell * 0.99) + 0.01
         far = self.robot_radius + self.inflation
         self.penalty = (self.inflation_cost * np.clip((far - d) / (far - self.lethal_radius), 0, 1)).astype(np.float32)
-        return (cls == FREE) & ~lethal
+        return free & ~lethal
 
     # ── Dijkstra ──
     @staticmethod

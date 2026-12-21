@@ -109,6 +109,7 @@ class Explorer:
         self.rth_speed = 0.4                     # 복귀 시간 추정용 평균 속도 (m/s) — 처음 30초만. 그 뒤로는 지금까지 실제 평균 속도 (회전·회피 포함)
         self.home_done_r = 2.5                   # 출발점 근처 경로 끝(plan_to가 고른 주행 가능 칸)에 도착했으면 이 거리 안이면 도착으로 봄
         self.rth_noplan_sec, self.rth_bump_clears = 10.0, 3   # 복귀 경로 없음이 이만큼 이어지면 복귀 중 부딪힘 점을 지움, 최대 횟수
+        self.rth_speck_cells = 4                 # 그래도 경로 없음이면 이 칸 수 이하 외딴 장애물 덩어리를 무시 (planner.drop_specks). 사람 지름 0.7 m = 0.5 m 칸 최대 2×2 (12-21 s3: 340초 1칸 → 350초 2칸)
         self.rth_margin, self.rth_buffer = 1.3, 20.0
         self.rth_eta_every = 5.0                 # 복귀 예상 시간을 다시 재는 주기 (초, Dijkstra 한 번)
         self.rth_merge_r = 4.0                   # 생존자 수를 셀 때 이 거리(m) 안 확정 군집은 한 사람 (localize.suspects의 sep과 같음)
@@ -131,7 +132,7 @@ class Explorer:
         self._t_return: float | None = None
         self._t_noplan: float | None = None
         self._rth_bump0, self._bump_clears = 0, 0    # 복귀 시작 때 부딪힘 점 수, 복귀 중 부딪힘 점을 지운 횟수
-        self.stats.update(rth_replans=0, rth_noplan=0, rth_bump_clears=0)
+        self.stats.update(rth_replans=0, rth_noplan=0, rth_bump_clears=0, rth_speck_drops=0)
 
     def stop(self) -> None:
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -382,6 +383,12 @@ class Explorer:
                     self._t_noplan = None
                     log.info("복귀 경로 없음 %.0f초 → 복귀 중 부딪힘 점 %d개 지우고 다시 계획 (%d/%d번)", self.rth_noplan_sec, n,
                              self._bump_clears, self.rth_bump_clears)
+                elif now - self._t_noplan > self.rth_noplan_sec and not self.planner.drop_specks:
+                    # 지울 부딪힘 점이 없으면 지도의 외딴 장애물 칸(지나간 사람 자국 등)을 무시하고 다시 계획, 복귀 끝까지 유지
+                    self.planner.drop_specks = self.rth_speck_cells
+                    self.stats["rth_speck_drops"] += 1
+                    self._t_noplan = None
+                    log.info("복귀 경로 없음 %.0f초 → %d칸 이하 외딴 장애물 칸 무시하고 다시 계획", self.rth_noplan_sec, self.rth_speck_cells)
                 self.plan = None
                 self.follower.set_path([])
                 return self._send(Command(0.0, 0.0))

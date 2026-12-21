@@ -6,6 +6,7 @@
     time        시간 한도 240초 (시뮬 상한 400초)
     time-slip   같은 시간 한도 + 궤도 슬립(구역 6개) + EKF
     found       조난자 8명 + 거짓 잔해 8개, 의심 위치 확인 켬, 신고 인원 = 실제 인원, 시간 한도 600초 (상한 800초)
+    found-verify  found + 확인 때 판정(verify): 바라보는 동안 덜 잡힌 자리는 확정 기준 두 배
     explored    시간·인원 조건 없음: 탐색이 끝나면 복귀 (상한 900초)
 지표: 복귀 이유, 출발점 도착 여부·시각, 한도 안 도착, 정답 기준 출발점과 거리, 예상 복귀 시간 vs 실제, 복귀 주행 거리, 탐색률, 생존자 확정 수.
 결과: reports/<날짜>_eval_rth.json
@@ -31,6 +32,7 @@ CONFIGS = {
     "time": dict(seconds=400, mission_time=240),
     "time-slip": dict(seconds=400, mission_time=240, slip=6, ekf=True),
     "found": dict(seconds=800, mission_time=600, people=True, check=True),
+    "found-verify": dict(seconds=800, mission_time=600, people=True, check=True, verify=True),   # 확인 때 판정: 거짓 확정으로 일찍 복귀 막기 (2026-12-21)
     "explored": dict(seconds=900),
     "time-park": dict(seconds=400, mission_time=240, park=(4.0, 0.0)),     # 복귀 뒤 출발점에서 4 m 옆으로 주차 (2026-12-08)
 }
