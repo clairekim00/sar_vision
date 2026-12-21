@@ -109,6 +109,7 @@ class Explorer:
         self.rth_speed = 0.4                     # 복귀 시간 추정용 평균 속도 (m/s) — 처음 30초만. 그 뒤로는 지금까지 실제 평균 속도 (회전·회피 포함)
         self.home_done_r = 2.5                   # 출발점 근처 경로 끝(plan_to가 고른 주행 가능 칸)에 도착했으면 이 거리 안이면 도착으로 봄
         self.rth_noplan_sec, self.rth_bump_clears = 10.0, 3   # 복귀 경로 없음이 이만큼 이어지면 복귀 중 부딪힘 점을 지움, 최대 횟수
+        self.rth_gap_jump = 8.0                  # 다시 계획한 복귀 경로가 남은 옛 경로보다 이만큼(m) 넘게 길면 옛 경로의 막힌 칸을 고정 (_close_gap)
         self.rth_speck_cells = 4                 # 그래도 경로 없음이면 이 칸 수 이하 외딴 장애물 덩어리를 무시 (planner.drop_specks). 사람 지름 0.7 m = 0.5 m 칸 최대 2×2 (12-21 s3: 340초 1칸 → 350초 2칸)
         self.rth_margin, self.rth_buffer = 1.3, 20.0
         self.rth_eta_every = 5.0                 # 복귀 예상 시간을 다시 재는 주기 (초, Dijkstra 한 번)
@@ -132,7 +133,7 @@ class Explorer:
         self._t_return: float | None = None
         self._t_noplan: float | None = None
         self._rth_bump0, self._bump_clears = 0, 0    # 복귀 시작 때 부딪힘 점 수, 복귀 중 부딪힘 점을 지운 횟수
-        self.stats.update(rth_replans=0, rth_noplan=0, rth_bump_clears=0, rth_speck_drops=0)
+        self.stats.update(rth_replans=0, rth_noplan=0, rth_bump_clears=0, rth_speck_drops=0, rth_gap_closes=0)
 
     def stop(self) -> None:
         self.send({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})
@@ -386,6 +387,7 @@ class Explorer:
                 elif now - self._t_noplan > self.rth_noplan_sec and not self.planner.drop_specks:
                     # 지울 부딪힘 점이 없으면 지도의 외딴 장애물 칸(지나간 사람 자국 등)을 무시하고 다시 계획, 복귀 끝까지 유지
                     self.planner.drop_specks = self.rth_speck_cells
+                    self.planner.closed.clear()           # 고정한 막힌 점이 진짜 문을 막았을 수도 있음 (지나가던 사람)
                     self.stats["rth_speck_drops"] += 1
                     self._t_noplan = None
                     log.info("복귀 경로 없음 %.0f초 → %d칸 이하 외딴 장애물 칸 무시하고 다시 계획", self.rth_noplan_sec, self.rth_speck_cells)
@@ -393,6 +395,7 @@ class Explorer:
                 self.follower.set_path([])
                 return self._send(Command(0.0, 0.0))
             self._t_noplan = None
+            self._close_gap(grid, pose, p)
             self.plan = p
             self.follower.set_path(p.path)
         cmd = self.follower.step(pose, scan, tracks, bumps)
@@ -411,6 +414,30 @@ class Explorer:
         else:
             self._t_block = None
         return self._send(cmd)
+
+    def _close_gap(self, grid, pose, p: Plan) -> None:
+        """새 경로가 rth_gap_jump m 넘게 길어졌고 옛 경로 위 칸이 이제 막혔으면 그 칸을 복귀 끝까지 장애물로 고정 (planner.closed).
+        2026-12-21 sim2d found-verify s4: 비스듬한 빔이 지운 가짜 벽 틈이 가까이 가면 닫히고 멀어지면 다시 열려 165초 왕복."""
+        old = self.plan.path if self.plan is not None and self.plan.goal is not None else None
+        if not old or len(old) < 2:
+            return
+        pts = np.asarray(old, float)
+        i = int(np.argmin(np.hypot(*(pts - pose[:2]).T)))
+        rest = pts[i:]
+        old_len = float(np.hypot(*np.diff(rest, axis=0).T).sum()) if len(rest) > 1 else 0.0
+        if p.goal.dist <= old_len + self.rth_gap_jump:
+            return
+        dense = np.concatenate([a + (b - a) * np.linspace(0, 1, max(2, int(np.hypot(*(b - a)) / (grid.cell * 0.5))))[:, None]
+                                for a, b in zip(rest[:-1], rest[1:])])
+        trav = self.planner.traversable(grid)
+        c = grid.to_cell(dense)
+        ok = grid.in_bounds(c)
+        blocked = dense[ok][~trav[c[ok, 1], c[ok, 0]]]
+        blocked = blocked[np.hypot(*(blocked - pose[:2]).T) > self.planner.robot_radius]   # 로봇 자리는 막지 않음 (출발 칸이 사라짐)
+        if len(blocked):
+            self.planner.closed.extend(blocked)
+            self.stats["rth_gap_closes"] += 1
+            log.info("복귀 경로가 %.0f → %.0f m로 길어짐: 옛 경로의 막힌 점 %d개를 복귀 끝까지 장애물로 고정", old_len, p.goal.dist, len(blocked))
 
     def _send(self, cmd: Command) -> Command:
         self.last_cmd = cmd
