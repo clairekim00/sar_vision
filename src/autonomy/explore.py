@@ -97,7 +97,7 @@ class Explorer:
         self.look_time = 5.0                     # 보이는 자리에 도착해 바라보는 시간 (초): 18 fps면 관측 40번에 약 2~3초
         self.check_r = (4.0, 7.0)                # 볼 자리 거리 범위 (m): 가는 길에 이 범위에서 보이면 바로 바라봄, 아니면 볼 자리(경로 끝)에 도착해서
         self.verify = False                      # 바라보는 동안 잡힌 비율로 판정: 낮으면 그 자리 확정 기준을 두 배로 (survivors.reject)
-        self.verify_rate = 3.0                   # 바라보는 동안 초당 이만큼 이상 잡혀야 사람으로 봄 (sim2d: 사람 4~11/초, 거짓 잔해 약 2/초)
+        self.verify_rate = 3.0                   # 바라보는 동안 초당 이만큼 이상 잡혀야 사람으로 봄 (sim2d: 사람 4~11/초, 거짓 잔해 약 2/초). 3.5는 시드 10개에서 일찍 복귀 4→3/10뿐, 진짜 사람 2명 떨어짐 (12-21)
         self.survivors = None                    # SurvivorMap (verify에 필요, node·sim2d가 넣어 줌)
         self.check: dict | None = None           # 진행 중인 확인: xy, t0, phase("go"/"look"), t_look
         self._checked: list[np.ndarray] = []     # 확인을 끝낸 위치 (결과와 무관하게 다시 안 감)

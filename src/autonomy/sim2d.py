@@ -620,6 +620,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         res.update(people=ev["people"], found=len(ft), found_600=sum(t <= 600 for t in ft), false_conf=len(ev["false_t"]),
                    mean_find=float(np.mean([min(t, seconds) if t is not None else seconds for t in ev["found_t"].values()])),
                    last_find=ft[-1] if ft else float("nan"))
+        if rth and ex._t_return is not None:      # 복귀 시작 때 기준 (복귀 중 발견은 뺌): 일찍 복귀 판단용 (2026-12-21)
+            res.update(found_ret=sum(t <= ex._t_return for t in ft), false_ret=sum(t <= ex._t_return for t in ev["false_t"]))
     log.info("2D 시뮬 끝 [%s seed %d]: %.0f초 (실제 %.0f초), %s, 막힌 이동 %d번, 물체 접촉 %d번 (로봇이 다가감 %d), 물체 최소 간격 %.2f m\n%s\n"
              "탐색률 (정답 빈 칸 중 관측): 정답 위치 지도 %.1f%%, 스캔 정합 지도 %.1f%%",
              local, seed, sim.t, wall, ("출발점 복귀 (" + str(ex.rth_reason) + ")" if ex.mode == "home" else "탐색 완료" if ex.end == "done" else "중단 (막힘)") if ex.finished else "시간 끝",
