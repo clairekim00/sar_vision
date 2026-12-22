@@ -11,6 +11,7 @@ Unity가 박스를 월드 광선으로 쏴 위치를 구하는 것과 달리 이
 from __future__ import annotations
 
 import logging
+import math
 from collections import deque
 from dataclasses import dataclass, field
 
@@ -78,7 +79,9 @@ class Cluster:
     rngs: list = field(default_factory=list)
     ts: list = field(default_factory=list)
     fids: list = field(default_factory=list)
-    strict: bool = False        # 확인했는데 사람으로 판정 못 한 자리: 확정에 관측이 두 배 필요 (SurvivorMap.reject)
+    strict: bool = False        # 확인했는데 사람으로 판정 못 한 자리: 관측만으로는 확정 안 함, 재확인 통과해야 확정 (SurvivorMap.reject·clear)
+    rejects: int = 0            # 이 군집이 판정에 떨어진 횟수 (재확인 기준이 매번 두 배)
+    cleared_t: float | None = None   # 재확인 통과 시각 (확정 시각)
 
 
 class SurvivorMap:
@@ -100,6 +103,19 @@ class SurvivorMap:
         for c in self.clusters:
             if np.hypot(c.x - xy[0], c.y - xy[1]) <= self.reject_radius:
                 c.strict = True
+                c.rejects += 1
+                n += 1
+        return n
+
+    def clear(self, xy: np.ndarray, t: float) -> int:
+        """재확인 통과: 그 자리 군집의 strict를 풀어 확정 기준을 되돌리고 거절 자리도 지움. 돌려줌: 풀린 군집 수."""
+        xy = np.asarray(xy, float)
+        r2 = self.reject_radius ** 2
+        self.rejected = [q for q in self.rejected if ((q - xy) ** 2).sum() > r2]
+        n = 0
+        for c in self.clusters:
+            if c.strict and (c.x - xy[0]) ** 2 + (c.y - xy[1]) ** 2 <= r2:
+                c.strict, c.cleared_t = False, t
                 n += 1
         return n
 
@@ -139,8 +155,14 @@ class SurvivorMap:
         best.fids.append(fid)
 
     @staticmethod
-    def need(c: Cluster, min_n: int) -> int:
-        return 2 * min_n if c.strict else min_n
+    def need(c: Cluster, min_n: int) -> float:
+        # 2026-12-21 s8: 판정에 떨어진(2.4번) 잔해가 지나가며 관측 두 배(80번)를 채워 거짓 확정 → strict는 관측 수로 확정 안 함
+        return math.inf if c.strict else min_n
+
+    @staticmethod
+    def recheck_n(c: Cluster, min_n: int) -> int:
+        """strict 군집을 다시 확인할 관측 수: 2·min_n, 떨어질 때마다 두 배."""
+        return 2 * min_n * 2 ** max(c.rejects - 1, 0)
 
     def confirmed(self, min_n: int = 40) -> list[Cluster]:
         return [c for c in self.clusters if c.n >= self.need(c, min_n)]
@@ -152,7 +174,11 @@ class SurvivorMap:
         conf = np.array([[c.x, c.y] for c in self.confirmed(min_n)]).reshape(-1, 2)
         sus = []
         for c in self.clusters:
-            if min_obs <= c.n < min_n and c.conf_max >= min_conf and not c.strict:     # 이미 확인한 자리는 다시 의심하지 않음
+            if c.strict:                         # 판정에 떨어진 자리는 관측이 recheck_n까지 쌓여야 다시 의심 (재확인)
+                ok = c.n >= self.recheck_n(c, min_n)
+            else:
+                ok = min_obs <= c.n < min_n and c.conf_max >= min_conf
+            if ok:
                 if not len(conf) or np.hypot(*(conf - [c.x, c.y]).T).min() > sep:
                     sus.append([c.x, c.y])
         return np.array(sus).reshape(-1, 2), conf
@@ -163,10 +189,11 @@ class SurvivorMap:
         out = []
         for c in self.confirmed(min_n):
             k = self.need(c, min_n)
+            t = float(c.ts[k - 1]) if c.cleared_t is None else max(float(c.ts[k - 1]), c.cleared_t)
             w = np.array(c.confs[:k]) ** 2 / np.maximum(np.array(c.rngs[:k]), 2.0) ** 2
             if w.sum() <= 0:
                 continue
-            out.append((float(c.ts[k - 1]), float(w @ np.array(c.xs[:k]) / w.sum()), float(w @ np.array(c.ys[:k]) / w.sum())))
+            out.append((t, float(w @ np.array(c.xs[:k]) / w.sum()), float(w @ np.array(c.ys[:k]) / w.sum())))
         return sorted(out)
 
 

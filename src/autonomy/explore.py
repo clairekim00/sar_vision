@@ -200,10 +200,11 @@ class Explorer:
         self.stats["checks"] += 1
         log.info("생존자 확인 시작: 의심 위치 (%.1f, %.1f), 거리 %.1f m", *best, bd)
 
-    def _end_check(self, now: float, ok: bool, why: str) -> None:
+    def _end_check(self, now: float, ok: bool, why: str, remember: bool = True) -> None:
         c = self.check
         self.check = None
-        self._checked.append(c["xy"])
+        if remember:                             # 판정에 떨어진 자리는 빼둠: 관측이 더 쌓이면 다시 의심으로 올라와 재확인 (SurvivorMap.recheck_n)
+            self._checked.append(c["xy"])
         self.stats["check_confirmed" if ok else "check_failed"] += 1
         log.info("생존자 확인 %s: (%.1f, %.1f) %s, %.0f초", "확정" if ok else "끝 (확정 못 함)", *c["xy"], why, now - c["t0"])
         self.plan = None                         # 경계 탐색 이어서 (바로 다시 계획)
@@ -254,11 +255,12 @@ class Explorer:
             if verify:
                 rate = self.survivors.hits_since(xy, c["t_look"]) / max(now - c["t_look"], 1e-6)
                 if rate >= self.verify_rate:
-                    self._end_check(now, True, f"바라보는 동안 초당 {rate:.1f}번 잡힘")
+                    n = self.survivors.clear(xy, now)
+                    self._end_check(now, True, f"바라보는 동안 초당 {rate:.1f}번 잡힘" + (f" (재확인 통과, 군집 {n}개)" if n else ""))
                 else:
                     n = self.survivors.reject(xy)
                     self.stats["check_rejected"] += 1
-                    self._end_check(now, False, f"바라보는 동안 초당 {rate:.1f}번 → 이 자리 확정 기준 두 배 (군집 {n}개)")
+                    self._end_check(now, False, f"바라보는 동안 초당 {rate:.1f}번 → 재확인 통과 전까지 확정 안 함 (군집 {n}개)", remember=False)
             else:
                 self._end_check(now, False, "바라봤지만 확정 안 됨")
             return self._send(Command(0.0, 0.0))

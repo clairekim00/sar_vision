@@ -667,7 +667,7 @@ if __name__ == "__main__":
     ap.add_argument("--slip", nargs="?", type=int, const=6, default=None, metavar="N",
                     help="궤도 슬립 모델 + IMU, 미끄러운 구역 N개 (기본 6, 0 = 구역 없음)")
     ap.add_argument("--ekf", action="store_true", help="엔코더 + 자이로 EKF 예측을 스캔 정합에 (--slip과 같이)")
-    ap.add_argument("--verify", action="store_true", help="확인할 때 바라보는 동안 잡힌 비율로 판정, 낮으면 그 자리 확정 기준 두 배 (--check와 같이)")
+    ap.add_argument("--verify", action="store_true", help="확인할 때 바라보는 동안 잡힌 비율로 판정, 낮으면 그 자리는 재확인 통과해야 확정 (--check와 같이)")
     ap.add_argument("--rth", action="store_true", help="출발점 복귀 (모든 생존자 확정 / 시간 한도 / 탐색 끝)")
     ap.add_argument("--mission-time", type=float, default=None, help="임무 시간 한도 (초, --rth와 같이)")
     ap.add_argument("--expected", type=int, default=None, help="신고된 요구조자 수 (기본: --people이면 실제 인원)")
