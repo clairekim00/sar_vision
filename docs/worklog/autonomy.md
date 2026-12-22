@@ -16,7 +16,10 @@
 - ✅ Unity 1회 verify (`SAR_SURVIVOR_CHECK=verify` + demo.sh, `run_20261222_174305`): 개입 0, 394초 시간 한도 복귀 (예상 207초) → 498초 출발점 0.97 m → 주차 0.97 m → 자동 종료. eval_mission 6/8 (00_Sitting·05_Curled 못 찾음), 마지막 발견 253초. 실시간 지도 끝 거짓 확정 1개 (4 m 묶음 인원 6명이라 진짜 사람 4 m 안 중복으로 보임), all_found 복귀 아님.
 - 확인 15번: 판정 통과 4 (모두 초당 18번 안팎), 탈락 8 (초당 0.0–1.0번), 사라짐 1·부딪힘 1·복귀로 취소 1. 286–394초 (약 110초) 동안 x 5–22, y 16–27 한 구역에서 탈락이 7번 연달아 나오고 탐색률이 78.1%에서 멈춘 채 시간 한도 복귀 (끝 탐색률 78.5%). 탈락 자리가 진짜 사람(05_Curled)이었는지는 미확인.
 - 🔍 s4 벽 옆 끼임 원인 (FINDINGS 12-22): DWA가 blocked 없는 정지를 고름 (그 자리 1023번 중 970번), no_idle이면 451초 도착.
-- 다음: (12-23 할 일) 경로가 있는데 blocked 없는 정지가 3초 이어지면 그때만 no_idle → eval_rth 설정 전체 + eval_sim2d로 다른 설정 영향 확인. jobs 4 멈춤 원인. Unity `SAR_SURVIVOR_CHECK=verify` 확인.
+- 다음: (12-23 할 일, 12/26 마감 필수 2개를 하루에 끝냄 — 사용자 결정 12-22)
+  1. 오전: 경로가 있는데 blocked 없는 정지 3초 → 그때만 no_idle → eval_rth 설정 전체 + eval_sim2d 확인 (jobs 4 멈추면 시드별 --jobs 1). s4 남은 가짜 확정은 짧게만 보고, 안 풀리면 Notion 1번 완료 기준(0/5)을 어떻게 할지 사용자에게 물음.
+  2. 오후: 최종 설정 고정 (demo.sh + `SAR_SURVIVOR_CHECK=verify`) → Unity 10회 (play 자동화 스크립트 C:\Users\cwkim\Videos\sar_edit4\ 재사용) → eval_mission으로 성공률·발견 인원·복귀 거리 평균·편차.
+  3. Notion 1·2번 체크·4번 정량 검증·트러블슈팅은 포트폴리오 고정이라 사용자 확인 후. jobs 4 멈춤 원인. Unity `SAR_SURVIVOR_CHECK=verify` 확인.
 - (지난 다음) verify 모드에서 아직 판정 안 된 확정 군집은 '생존자 모두 확정' 인원에서 빼기 (s8). jobs 4 멈춤 원인. Unity `SAR_SURVIVOR_CHECK=verify` 확인.
 
 ## 2026-12-21: 거짓 확정으로 일찍 복귀 (Notion 1번)
