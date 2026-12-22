@@ -290,6 +290,9 @@ class Explorer:
         return len(reps)
 
     def _rth_trigger(self, grid, pose, now, confirmed) -> str | None:
+        if confirmed is not None and len(confirmed) and self.check is not None and self.verify:
+            # 판정 중인 자리의 확정은 판정 뒤에 셈 (2026-12-22 s8: 확인하러 가는 중 40번 채워 확정 → 그 확정으로 복귀, 확인 취소, 거짓)
+            confirmed = confirmed[np.hypot(*(np.asarray(confirmed, float) - self.check["xy"]).T) >= 4.0]
         if self.expected_survivors is not None and confirmed is not None and self._count_people(confirmed) >= self.expected_survivors:
             return "all_found"
         if self.mission_time is not None:
