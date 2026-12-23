@@ -74,7 +74,7 @@ def first_time(timeline: list, level: float, t0: float) -> float | None:
     return None
 
 
-def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: float = 600.0) -> dict | None:
+def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: float = 600.0, home_after: float = 300.0) -> dict | None:
     s, t0, t1 = replay(path, gt_grid)
     r = s.locator.evaluate(min_n)
     if r is None:
@@ -83,6 +83,14 @@ def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: flo
     found = {k: (None if v is None else round(v - t0, 1)) for k, v in r["found_t"].items()}
     times = sorted(v for v in found.values() if v is not None)
     mean_t = float(np.mean([min(v, horizon) if v is not None else horizon for v in found.values()])) if found and dur >= horizon else None
+    home = None; best = (None, None)          # 정답 위치로 잰 출발점(첫 스캔 정답 위치) 최소 거리, home_after초 뒤 (출발 직후 제외)
+    for it in read_recording(path):
+        if isinstance(it, Scan):
+            home = it.gt[:2] if home is None else home
+            if it.t - t0 >= home_after:
+                d = float(np.hypot(*(it.gt[:2] - home)))
+                if best[0] is None or d < best[0]:
+                    best = (d, it.t - t0)
     curve = []
     for c in CHECKPOINTS:
         if c > dur + 1:
@@ -96,11 +104,14 @@ def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: flo
         "last_find": times[-1] if times else None,
         "coverage_95": first_time(s.timeline, 0.95, t0), "coverage_end": round(s.timeline[-1][2], 3) if s.timeline else None,
         "curve": curve,
+        "home_gt_min": None if best[0] is None else round(best[0], 2), "home_gt_min_t": None if best[1] is None else round(best[1], 1),
     }
 
 
 def show(r: dict) -> None:
     print(f"{r['file']}: 주행 {r['duration']:.0f}초, 정답 {r['people']}명 중 {r['found']}명 찾음, 거짓 확정 {r['false']}개")
+    if r.get("home_gt_min") is not None:
+        print(f"  출발점까지 실제 최소 거리 (300초 뒤, 정답 위치) {r['home_gt_min']:.2f} m ({r['home_gt_min_t']:.0f}초)")
     for name, t in sorted(r["found_t"].items(), key=lambda kv: (kv[1] is None, kv[1] or 0)):
         print(f"  {name.replace('Person_', ''):<22} {'못 찾음' if t is None else f'{t:6.1f}초'}")
     h = r["horizon"]
