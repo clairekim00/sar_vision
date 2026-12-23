@@ -42,5 +42,6 @@ done
 echo "녹화 ${#recs[@]}개: ${recs[*]}"
 [ ${#recs[@]} -gt 0 ] || exit 1
 mj="reports/$(date +%F)_unity_batch.json"
+[ -e "$mj" ] && mj="reports/$(date +%F_%H%M)_unity_batch.json"   # 같은 날 두 번째 묶음이 앞 결과를 덮지 않게
 .venv/bin/python tools/eval_mission.py "${recs[@]}" --json "$mj"
 .venv/bin/python tools/unity_batch_table.py "$dir" "$mj" | tee "$dir/table.md"

@@ -101,6 +101,8 @@ class Explorer:
         self.survivors = None                    # SurvivorMap (verify에 필요, node·sim2d가 넣어 줌)
         self.check: dict | None = None           # 진행 중인 확인: xy, t0, phase("go"/"look"), t_look
         self._checked: list[np.ndarray] = []     # 확인을 끝낸 위치 (결과와 무관하게 다시 안 감)
+        self._rejected: list[np.ndarray] = []    # 판정에 떨어진 위치 (같은 자리 재확인 횟수 세기)
+        self.recheck_max = 1                     # 같은 자리(3 m) 판정 탈락 뒤 재확인 횟수 상한 (12-23 Unity 2회차: 같은 자리 3번, 200초 뒤 확인 187초)
         self._t_check_plan = -1e9
         # 출발점 복귀 (Return-to-Home)
         self.rth = False
@@ -260,7 +262,10 @@ class Explorer:
                 else:
                     n = self.survivors.reject(xy)
                     self.stats["check_rejected"] += 1
-                    self._end_check(now, False, f"바라보는 동안 초당 {rate:.1f}번 → 재확인 통과 전까지 확정 안 함 (군집 {n}개)", remember=False)
+                    seen = sum(np.hypot(*(xy - r)) < 3.0 for r in self._rejected)
+                    self._rejected.append(xy.copy())
+                    last = seen >= self.recheck_max      # 재확인도 떨어지면 다시 안 감
+                    self._end_check(now, False, f"바라보는 동안 초당 {rate:.1f}번 → " + ("재확인도 탈락, 다시 안 감" if last else "재확인 통과 전까지 확정 안 함") + f" (군집 {n}개)", remember=last)
             else:
                 self._end_check(now, False, "바라봤지만 확정 안 됨")
             return self._send(Command(0.0, 0.0))
