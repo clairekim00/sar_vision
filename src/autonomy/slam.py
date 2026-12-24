@@ -50,7 +50,8 @@ class ScanMatcher:
                  max_range: float = 25.0, beam_step: int = 2, min_points: int = 300,
                  search_xy: float = 0.4, search_th: float = np.radians(4.0), odom_weight: float = 0.02,
                  min_score: float = 0.25, min_gain: float = 0.01,
-                 degen_delta: float = 0.0, degen_spread: float = 0.08):
+                 degen_delta: float = 0.0, degen_spread: float = 0.08,
+                 rot_limit: float = 0.0, rot_quiet: float = 1.0):
         self.origin = np.asarray(origin, float)
         self.res = res
         self.w = int(np.ceil(size_m[0] / res))
@@ -62,6 +63,8 @@ class ScanMatcher:
         self.min_gain = min_gain            # 예측 위치보다 점수가 이만큼 이상 좋아야 보정 (특징 적은 곳에서 조금씩 흘러가지 않게)
         self.degen_delta = degen_delta      # > 0이면 평평한 방향 보정을 막음 (0 = 끔)
         self.degen_spread = degen_spread
+        self.rot_limit, self.rot_quiet = rot_limit, rot_quiet   # > 0이면 이어진 회전 보정의 합(rad)을 제한, rot_quiet초 동안 보정이 없으면 다시 0부터 (0 = 끔)
+        self._rot_sum, self._rot_t = 0.0, -np.inf
         self.start_pose: np.ndarray | None = None   # 지도 기준 시작 위치 (None = 첫 주행 기록 위치). 시뮬에서 세계 좌표와 맞추려고 쓰며 정합에는 쓰지 않음
         self.pose: np.ndarray | None = None
         self._odom_prev: np.ndarray | None = None
@@ -167,7 +170,19 @@ class ScanMatcher:
                     d = p2[:2] - pred[:2]
                     p2 = np.array([*(pred[:2] + d - float(d @ u) * u), p2[2]])
                     self.stats["degenerate"] = self.stats.get("degenerate", 0) + 1
+            if self.rot_limit > 0:
+                if s.t - self._rot_t > self.rot_quiet:
+                    self._rot_sum = 0.0
+                dth = wrap(p2[2] - pred[2])
+                if abs(self._rot_sum + dth) > self.rot_limit and dth * self._rot_sum >= 0:
+                    # 틀린 정합은 1초 안에 같은 쪽으로 몰아서 돌림 (12-23 녹화): 방향은 예측(자이로)을 믿고 위치만 다시 찾음
+                    _, p1 = self._search(pts, pred, self.search_xy, 0.1, 0.0, 1.0)
+                    sc, p2 = self._search(pts, p1, 0.1, 0.025, 0.0, 1.0)
+                    self.stats["rot_limited"] = self.stats.get("rot_limited", 0) + 1
             if sc >= self.min_score and sc >= pred_score + self.min_gain:
+                dth = wrap(p2[2] - pred[2])
+                if dth != 0.0:
+                    self._rot_sum, self._rot_t = self._rot_sum + dth, s.t
                 self.last = MatchInfo(True, sc, pred_score, relative(pred, p2))
                 self.pose = p2
                 self.stats["matched"] += 1
