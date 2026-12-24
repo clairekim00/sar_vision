@@ -34,7 +34,7 @@ class MappingSession:
     POSES = ("gt", "odom", "slam")
 
     def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None, matcher_kwargs: dict | None = None,
-                 locator_kwargs: dict | None = None, ekf: bool = False, ekf_params: EkfParams | None = None):
+                 locator_kwargs: dict | None = None, ekf: bool = False, ekf_params: EkfParams | None = None, gyro_tail: bool = False):
         self.cell = cell
         # EKF (ekf.py): 엔코더 + 자이로로 예측한 위치를 스캔 정합의 시작 위치로, 정합 결과로 보정. IMU 샘플이 와야 동작
         self.use_ekf = ekf and slam
@@ -42,6 +42,8 @@ class MappingSession:
         self.ekf: Ekf2D | None = None
         self.fused: FusedOdom | None = None                    # 엔코더 + 자이로 적분만 (기준선, 평가용)
         self._imu_t: float | None = None
+        self.gyro_tail = gyro_tail                             # True: 스캔 직전 빠진 자이로 조각을 마지막 값으로 채움 (Unity 패킷)
+        self._tail = (0.0, 0.0)                                # 지난 스캔에서 미리 채운 (자이로, 시간)
         self.use_loop = loop and slam
         self.loop_params = loop_params
         self.matcher_kwargs = matcher_kwargs or {}
@@ -125,7 +127,7 @@ class MappingSession:
         self.pose = {"gt": s.gt, "odom": compose(self.origin[0], relative(self.origin[1], s.odom))}
         prior = None
         if imu is not None:
-            gyro = self._gyro(imu)
+            gyro = self._gyro_tail(s) if self.gyro_tail and s.imu_dt is not None else self._gyro(imu)
             if self.fused is None:
                 self.fused = FusedOdom(self.pose["odom"])
                 if self.use_ekf:
@@ -177,6 +179,18 @@ class MappingSession:
                 out.append((g, t - self._imu_t))
             self._imu_t = t
         return out
+
+    def _gyro_tail(self, s: Scan) -> list[tuple[float, float]]:
+        """[(g, dt)]: 받은 샘플 − 지난 스캔에서 미리 채운 조각 + 마지막 샘플 끝 ~ 이번 스캔 시각 조각 (마지막 자이로 값으로).
+        _imu_t = 자이로가 덮은 마지막 시각. 샘플은 스캔보다 늦을 수 없으므로 넘으면 스캔 시각으로 당김 (접속 때 모르는 시작 시각이 몇 스캔 안에 맞춰짐)."""
+        if self._imu_t is None:
+            self._imu_t = s.t
+            return []
+        g = s.imu[:, 1]
+        self._imu_t = min(self._imu_t + float(s.imu_dt.sum()), s.t)
+        g0, dt0 = self._tail
+        self._tail = (float(g[-1]) if len(g) else g0, s.t - self._imu_t)
+        return [*zip(g.tolist(), s.imu_dt.tolist()), (g0, -dt0), self._tail]
 
     def _make_maps(self, origin, size) -> None:
         self.maps = {k: OccupancyGrid(origin, size, self.cell) for k in self.poses_used}

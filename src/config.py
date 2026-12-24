@@ -73,6 +73,7 @@ class Settings:
     drive: bool = False                 # True: Python 경계 탐색이 로봇을 운전 (cmd_vel). False: 지도만 만들고 로봇은 Unity 자체 탐색
     local_planner: str = "dwa"          # 지역 회피: "dwa" (움직이는 물체 예측) / "pp" (pure pursuit + 정지, 2단계 비교 기준)
     ekf: bool = False                   # EKF(엔코더 전진 + IMU 자이로)를 스캔 정합 예측으로 (Unity 패킷에 IMU가 있어야 동작, 2026-12-07~)
+    gyro_tail: bool = False             # EKF 예측에서 스캔 직전 빠진 자이로 조각(0~50 ms)을 마지막 값으로 채우기 (ekf일 때, 녹화 비교는 worklog 12-24)
     dyn_cell: float = 0.0               # 움직이는 점을 스캔 정합에서 빼기: 빈 칸 격자 크기 m (0 = 끔, 켤 때 0.25). 녹화·sim2d 비교는 worklog 12-24
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
     rth: bool = False                   # 출발점 복귀: 생존자 모두 확정 / 시간 한도 / 탐색 끝이면 출발점으로 돌아와 정지 (drive일 때, 2026-12-07~)

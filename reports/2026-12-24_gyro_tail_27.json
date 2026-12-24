@@ -1,0 +1,3234 @@
+{
+"gyro_tail 꺼짐": [
+{
+"file": "run_20261223_073057.sarlog",
+"duration": 502.4,
+"people": 8,
+"found": 5,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 188.5,
+"Person_04_Waving": 124.0,
+"Person_05_Curled": 83.8,
+"Person_06_LyingBack": 139.7,
+"Person_07_LyingFront": 33.7
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 188.5,
+"coverage_95": null,
+"coverage_end": 0.776,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.245
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.402
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.59
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.759
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.774
+}
+],
+"home_gt_min": 0.43,
+"home_gt_min_t": 484.5,
+"slam_err_mean": 1.067,
+"slam_err_max": 1.87,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_073948.sarlog",
+"duration": 550.3,
+"people": 8,
+"found": 3,
+"false": 7,
+"false_t": [
+154.5,
+179.4,
+242.3,
+315.9,
+337.2,
+404.1,
+420.0
+],
+"found_t": {
+"Person_00_Sitting": 99.8,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": null,
+"Person_05_Curled": 112.8,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 17.7
+},
+"horizon": 600.0,
+"found_by_horizon": 3,
+"mean_find_time": null,
+"last_find": 112.8,
+"coverage_95": null,
+"coverage_end": 0.781,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.252
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.301
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.436
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.739
+},
+{
+"t": 450,
+"found": 3,
+"coverage": 0.763
+}
+],
+"home_gt_min": 16.7,
+"home_gt_min_t": 526.4,
+"slam_err_mean": 7.424,
+"slam_err_max": 22.78,
+"slam_3m_t": 144.2
+},
+{
+"file": "run_20261223_074929.sarlog",
+"duration": 542.2,
+"people": 8,
+"found": 6,
+"false": 9,
+"false_t": [
+24.8,
+32.3,
+32.5,
+65.3,
+78.5,
+86.7,
+191.5,
+193.2,
+395.6
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 237.2,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 123.5,
+"Person_04_Waving": 164.6,
+"Person_05_Curled": 83.4,
+"Person_06_LyingBack": 349.7,
+"Person_07_LyingFront": 4.9
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 349.7,
+"coverage_95": null,
+"coverage_end": 0.929,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.231
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.376
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.522
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.745
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.899
+}
+],
+"home_gt_min": 0.48,
+"home_gt_min_t": 524.5,
+"slam_err_mean": 0.705,
+"slam_err_max": 1.34,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_075900.sarlog",
+"duration": 546.4,
+"people": 8,
+"found": 4,
+"false": 5,
+"false_t": [
+22.7,
+37.2,
+62.7,
+176.8,
+196.0
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 284.8,
+"Person_04_Waving": null,
+"Person_05_Curled": 58.3,
+"Person_06_LyingBack": 115.1,
+"Person_07_LyingFront": 12.0
+},
+"horizon": 600.0,
+"found_by_horizon": 4,
+"mean_find_time": null,
+"last_find": 284.8,
+"coverage_95": null,
+"coverage_end": 0.732,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.251
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.455
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.568
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.695
+},
+{
+"t": 450,
+"found": 4,
+"coverage": 0.727
+}
+],
+"home_gt_min": 0.33,
+"home_gt_min_t": 528.6,
+"slam_err_mean": 2.027,
+"slam_err_max": 3.02,
+"slam_3m_t": 253.5
+},
+{
+"file": "run_20261223_080834.sarlog",
+"duration": 564.0,
+"people": 8,
+"found": 5,
+"false": 2,
+"false_t": [
+188.5,
+543.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 222.5,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 89.8,
+"Person_05_Curled": 58.7,
+"Person_06_LyingBack": 349.3,
+"Person_07_LyingFront": 8.6
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 349.3,
+"coverage_95": 351.7364501953125,
+"coverage_end": 0.998,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.261
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.487
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.585
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.801
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.995
+}
+],
+"home_gt_min": 0.5,
+"home_gt_min_t": 545.9,
+"slam_err_mean": 1.273,
+"slam_err_max": 2.03,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_081825.sarlog",
+"duration": 571.2,
+"people": 8,
+"found": 6,
+"false": 3,
+"false_t": [
+247.0,
+330.1,
+342.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 423.9,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 164.3,
+"Person_04_Waving": 113.6,
+"Person_05_Curled": 51.3,
+"Person_06_LyingBack": 120.6,
+"Person_07_LyingFront": 8.3
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 423.9,
+"coverage_95": null,
+"coverage_end": 0.931,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.302
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.507
+},
+{
+"t": 180,
+"found": 5,
+"coverage": 0.655
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.736
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.859
+}
+],
+"home_gt_min": 0.04,
+"home_gt_min_t": 553.4,
+"slam_err_mean": 0.673,
+"slam_err_max": 2.11,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_082826.sarlog",
+"duration": 541.2,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 180.6,
+"Person_02_LyingBack_Indoor": 105.5,
+"Person_03_LyingFront_Indoor": 432.3,
+"Person_04_Waving": 341.6,
+"Person_05_Curled": 75.3,
+"Person_06_LyingBack": 341.6,
+"Person_07_LyingFront": 23.6
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 432.3,
+"coverage_95": null,
+"coverage_end": 0.911,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.23
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.414
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.659
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.723
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.911
+}
+],
+"home_gt_min": 0.22,
+"home_gt_min_t": 523.1,
+"slam_err_mean": 0.709,
+"slam_err_max": 2.0,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_083757.sarlog",
+"duration": 658.8,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 38.3,
+"Person_02_LyingBack_Indoor": 34.8,
+"Person_03_LyingFront_Indoor": 165.7,
+"Person_04_Waving": 195.4,
+"Person_05_Curled": 262.6,
+"Person_06_LyingBack": 195.6,
+"Person_07_LyingFront": 17.3
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": 188.7,
+"last_find": 262.6,
+"coverage_95": 401.8494567871094,
+"coverage_end": 0.972,
+"curve": [
+{
+"t": 60,
+"found": 3,
+"coverage": 0.241
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.397
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.611
+},
+{
+"t": 300,
+"found": 7,
+"coverage": 0.92
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.972
+},
+{
+"t": 600,
+"found": 7,
+"coverage": 0.973
+}
+],
+"home_gt_min": 1.77,
+"home_gt_min_t": 636.9,
+"slam_err_mean": 0.866,
+"slam_err_max": 1.95,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_084922.sarlog",
+"duration": 597.0,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 338.4,
+"Person_02_LyingBack_Indoor": 494.7,
+"Person_03_LyingFront_Indoor": 138.6,
+"Person_04_Waving": 168.5,
+"Person_05_Curled": 53.9,
+"Person_06_LyingBack": 180.6,
+"Person_07_LyingFront": 8.8
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 494.7,
+"coverage_95": 391.65460205078125,
+"coverage_end": 0.953,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.29
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.522
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.667
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.741
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.952
+}
+],
+"home_gt_min": 0.78,
+"home_gt_min_t": 579.2,
+"slam_err_mean": 0.474,
+"slam_err_max": 1.34,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_114233.sarlog",
+"duration": 567.0,
+"people": 8,
+"found": 6,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 83.3,
+"Person_02_LyingBack_Indoor": 46.6,
+"Person_03_LyingFront_Indoor": 181.7,
+"Person_04_Waving": 233.3,
+"Person_05_Curled": 370.8,
+"Person_06_LyingBack": 235.3,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 370.8,
+"coverage_95": 402.3895263671875,
+"coverage_end": 0.971,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.221
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.378
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.567
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.736
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.97
+}
+],
+"home_gt_min": 0.31,
+"home_gt_min_t": 548.5,
+"slam_err_mean": 0.967,
+"slam_err_max": 2.23,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_115228.sarlog",
+"duration": 486.5,
+"people": 8,
+"found": 7,
+"false": 1,
+"false_t": [
+121.7
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 118.9,
+"Person_02_LyingBack_Indoor": 57.6,
+"Person_03_LyingFront_Indoor": 229.6,
+"Person_04_Waving": 256.0,
+"Person_05_Curled": 423.5,
+"Person_06_LyingBack": 259.3,
+"Person_07_LyingFront": 17.6
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 423.5,
+"coverage_95": null,
+"coverage_end": 0.91,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.217
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.324
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.467
+},
+{
+"t": 300,
+"found": 6,
+"coverage": 0.75
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.908
+}
+],
+"home_gt_min": 0.39,
+"home_gt_min_t": 468.6,
+"slam_err_mean": 0.552,
+"slam_err_max": 1.21,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_120102.sarlog",
+"duration": 558.9,
+"people": 8,
+"found": 5,
+"false": 5,
+"false_t": [
+51.4,
+247.2,
+473.8,
+512.3,
+539.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 187.3,
+"Person_04_Waving": 256.3,
+"Person_05_Curled": 66.7,
+"Person_06_LyingBack": 259.8,
+"Person_07_LyingFront": 13.7
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 259.8,
+"coverage_95": null,
+"coverage_end": 0.874,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.26
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.488
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.593
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.687
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.738
+}
+],
+"home_gt_min": 7.71,
+"home_gt_min_t": 538.6,
+"slam_err_mean": 2.237,
+"slam_err_max": 8.41,
+"slam_3m_t": 377.9
+},
+{
+"file": "run_20261223_121047.sarlog",
+"duration": 542.8,
+"people": 8,
+"found": 5,
+"false": 6,
+"false_t": [
+41.6,
+93.1,
+168.8,
+215.4,
+216.2,
+265.2
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 243.9,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 140.2,
+"Person_05_Curled": 77.6,
+"Person_06_LyingBack": 140.2,
+"Person_07_LyingFront": 10.6
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 243.9,
+"coverage_95": 381.87237548828125,
+"coverage_end": 0.997,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.204
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.317
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.522
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.762
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.993
+}
+],
+"home_gt_min": 0.45,
+"home_gt_min_t": 524.6,
+"slam_err_mean": 1.743,
+"slam_err_max": 3.33,
+"slam_3m_t": 354.3
+},
+{
+"file": "run_20261223_122017.sarlog",
+"duration": 522.5,
+"people": 8,
+"found": 6,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 35.0,
+"Person_02_LyingBack_Indoor": 33.1,
+"Person_03_LyingFront_Indoor": 227.2,
+"Person_04_Waving": 323.9,
+"Person_05_Curled": null,
+"Person_06_LyingBack": 312.3,
+"Person_07_LyingFront": 17.4
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 323.9,
+"coverage_95": null,
+"coverage_end": 0.802,
+"curve": [
+{
+"t": 60,
+"found": 3,
+"coverage": 0.247
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.378
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.541
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.745
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.801
+}
+],
+"home_gt_min": 0.25,
+"home_gt_min_t": 504.8,
+"slam_err_mean": 0.547,
+"slam_err_max": 1.56,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_122926.sarlog",
+"duration": 549.9,
+"people": 8,
+"found": 3,
+"false": 3,
+"false_t": [
+49.0,
+177.9,
+295.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 80.7,
+"Person_02_LyingBack_Indoor": 35.3,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": null,
+"Person_05_Curled": null,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 9.8
+},
+"horizon": 600.0,
+"found_by_horizon": 3,
+"mean_find_time": null,
+"last_find": 80.7,
+"coverage_95": null,
+"coverage_end": 0.946,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.252
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.378
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.587
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.893
+},
+{
+"t": 450,
+"found": 3,
+"coverage": 0.934
+}
+],
+"home_gt_min": 7.8,
+"home_gt_min_t": 528.7,
+"slam_err_mean": 4.906,
+"slam_err_max": 11.55,
+"slam_3m_t": 123.4
+},
+{
+"file": "run_20261223_123905.sarlog",
+"duration": 556.1,
+"people": 8,
+"found": 6,
+"false": 4,
+"false_t": [
+92.7,
+182.2,
+188.2,
+505.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 219.0,
+"Person_02_LyingBack_Indoor": 478.2,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 334.0,
+"Person_05_Curled": 60.7,
+"Person_06_LyingBack": 334.5,
+"Person_07_LyingFront": 15.3
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 478.2,
+"coverage_95": 351.8273010253906,
+"coverage_end": 0.995,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.255
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.448
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.541
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.801
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.991
+}
+],
+"home_gt_min": 0.27,
+"home_gt_min_t": 538.2,
+"slam_err_mean": 0.507,
+"slam_err_max": 1.25,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_124850.sarlog",
+"duration": 537.9,
+"people": 8,
+"found": 6,
+"false": 6,
+"false_t": [
+294.3,
+297.3,
+314.5,
+386.4,
+392.3,
+482.7
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 49.9,
+"Person_02_LyingBack_Indoor": 20.5,
+"Person_03_LyingFront_Indoor": 167.7,
+"Person_04_Waving": 215.0,
+"Person_05_Curled": 352.1,
+"Person_06_LyingBack": 218.8,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 352.1,
+"coverage_95": 392.2822265625,
+"coverage_end": 0.974,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.281
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.405
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.611
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.747
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.962
+}
+],
+"home_gt_min": 2.46,
+"home_gt_min_t": 514.9,
+"slam_err_mean": 1.784,
+"slam_err_max": 6.4,
+"slam_3m_t": 470.5
+},
+{
+"file": "run_20261223_125815.sarlog",
+"duration": 496.5,
+"people": 8,
+"found": 7,
+"false": 4,
+"false_t": [
+15.0,
+27.0,
+68.2,
+138.8
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 395.6,
+"Person_02_LyingBack_Indoor": 460.0,
+"Person_03_LyingFront_Indoor": 316.1,
+"Person_04_Waving": 130.7,
+"Person_05_Curled": 97.5,
+"Person_06_LyingBack": 145.6,
+"Person_07_LyingFront": 5.2
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 460.0,
+"coverage_95": null,
+"coverage_end": 0.928,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.263
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.342
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.544
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.659
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.929
+}
+],
+"home_gt_min": 0.16,
+"home_gt_min_t": 478.5,
+"slam_err_mean": 0.432,
+"slam_err_max": 1.54,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_115723.sarlog",
+"duration": 451.2,
+"people": 8,
+"found": 6,
+"false": 6,
+"false_t": [
+70.3,
+203.4,
+299.3,
+299.6,
+312.1,
+318.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 371.3,
+"Person_02_LyingBack_Indoor": 415.6,
+"Person_03_LyingFront_Indoor": 215.8,
+"Person_04_Waving": 158.2,
+"Person_05_Curled": 97.2,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 8.4
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 415.6,
+"coverage_95": null,
+"coverage_end": 0.94,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.268
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.341
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.521
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.766
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.94
+}
+],
+"home_gt_min": 0.1,
+"home_gt_min_t": 432.9,
+"slam_err_mean": 1.044,
+"slam_err_max": 2.19,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_122919.sarlog",
+"duration": 545.9,
+"people": 8,
+"found": 6,
+"false": 2,
+"false_t": [
+73.3,
+75.0
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": 25.2,
+"Person_03_LyingFront_Indoor": 349.1,
+"Person_04_Waving": 276.3,
+"Person_05_Curled": 235.4,
+"Person_06_LyingBack": 295.3,
+"Person_07_LyingFront": 9.1
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 349.1,
+"coverage_95": null,
+"coverage_end": 0.932,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.256
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.3
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.37
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.687
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.932
+}
+],
+"home_gt_min": 0.19,
+"home_gt_min_t": 527.0,
+"slam_err_mean": 0.57,
+"slam_err_max": 2.18,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_123939.sarlog",
+"duration": 564.3,
+"people": 8,
+"found": 5,
+"false": 3,
+"false_t": [
+415.6,
+436.2,
+546.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 62.4,
+"Person_02_LyingBack_Indoor": 29.9,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": null,
+"Person_05_Curled": 265.3,
+"Person_06_LyingBack": 170.0,
+"Person_07_LyingFront": 308.1
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 308.1,
+"coverage_95": 291.3212890625,
+"coverage_end": 0.972,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.247
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.465
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.662
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.953
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.967
+}
+],
+"home_gt_min": 0.23,
+"home_gt_min_t": 545.6,
+"slam_err_mean": 2.067,
+"slam_err_max": 4.51,
+"slam_3m_t": 146.1
+},
+{
+"file": "run_20261224_124929.sarlog",
+"duration": 566.3,
+"people": 8,
+"found": 5,
+"false": 2,
+"false_t": [
+177.9,
+274.3
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 31.0,
+"Person_02_LyingBack_Indoor": 24.6,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": null,
+"Person_05_Curled": 249.4,
+"Person_06_LyingBack": 277.2,
+"Person_07_LyingFront": 534.8
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 534.8,
+"coverage_95": 371.71978759765625,
+"coverage_end": 0.962,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.257
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.392
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.588
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.906
+},
+{
+"t": 450,
+"found": 4,
+"coverage": 0.961
+}
+],
+"home_gt_min": 1.05,
+"home_gt_min_t": 547.0,
+"slam_err_mean": 2.306,
+"slam_err_max": 3.84,
+"slam_3m_t": 143.6
+},
+{
+"file": "run_20261224_125926.sarlog",
+"duration": 499.7,
+"people": 8,
+"found": 5,
+"false": 3,
+"false_t": [
+44.3,
+141.7,
+213.1
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 177.4,
+"Person_02_LyingBack_Indoor": 115.6,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 302.2,
+"Person_05_Curled": 370.9,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 8.8
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 370.9,
+"coverage_95": 361.96490478515625,
+"coverage_end": 0.983,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.288
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.314
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.432
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.769
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.983
+}
+],
+"home_gt_min": 0.42,
+"home_gt_min_t": 481.6,
+"slam_err_mean": 1.289,
+"slam_err_max": 2.72,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_130814.sarlog",
+"duration": 560.5,
+"people": 8,
+"found": 6,
+"false": 2,
+"false_t": [
+251.2,
+353.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 25.4,
+"Person_02_LyingBack_Indoor": 20.4,
+"Person_03_LyingFront_Indoor": 130.3,
+"Person_04_Waving": 166.3,
+"Person_05_Curled": 295.6,
+"Person_06_LyingBack": 166.8,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 295.6,
+"coverage_95": 341.9487609863281,
+"coverage_end": 0.998,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.277
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.516
+},
+{
+"t": 180,
+"found": 5,
+"coverage": 0.666
+},
+{
+"t": 300,
+"found": 6,
+"coverage": 0.857
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.974
+}
+],
+"home_gt_min": 7.03,
+"home_gt_min_t": 544.2,
+"slam_err_mean": 1.074,
+"slam_err_max": 2.63,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_131805.sarlog",
+"duration": 456.2,
+"people": 8,
+"found": 6,
+"false": 5,
+"false_t": [
+60.9,
+192.8,
+210.9,
+339.7,
+340.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 84.0,
+"Person_02_LyingBack_Indoor": 30.7,
+"Person_03_LyingFront_Indoor": 151.9,
+"Person_04_Waving": 336.6,
+"Person_05_Curled": null,
+"Person_06_LyingBack": 319.1,
+"Person_07_LyingFront": 15.1
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 336.6,
+"coverage_95": null,
+"coverage_end": 0.723,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.252
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.377
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.548
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.695
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.723
+}
+],
+"home_gt_min": 0.35,
+"home_gt_min_t": 437.5,
+"slam_err_mean": 1.852,
+"slam_err_max": 2.84,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_132607.sarlog",
+"duration": 572.7,
+"people": 8,
+"found": 4,
+"false": 1,
+"false_t": [
+78.0
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 31.5,
+"Person_02_LyingBack_Indoor": 28.1,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 238.5,
+"Person_05_Curled": 320.9,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 4,
+"mean_find_time": null,
+"last_find": 320.9,
+"coverage_95": 341.7181701660156,
+"coverage_end": 0.999,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.248
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.385
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.458
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.786
+},
+{
+"t": 450,
+"found": 4,
+"coverage": 0.998
+}
+],
+"home_gt_min": 0.57,
+"home_gt_min_t": 549.1,
+"slam_err_mean": 2.122,
+"slam_err_max": 4.27,
+"slam_3m_t": 176.4
+},
+{
+"file": "run_20261224_133609.sarlog",
+"duration": 586.2,
+"people": 8,
+"found": 5,
+"false": 2,
+"false_t": [
+203.2,
+486.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 73.8,
+"Person_02_LyingBack_Indoor": 39.0,
+"Person_03_LyingFront_Indoor": 420.3,
+"Person_04_Waving": 204.7,
+"Person_05_Curled": 267.8,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 420.3,
+"coverage_95": 291.7199405133724,
+"coverage_end": 0.999,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.239
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.409
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.6
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.963
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.998
+}
+],
+"home_gt_min": 0.36,
+"home_gt_min_t": 565.4,
+"slam_err_mean": 2.237,
+"slam_err_max": 4.95,
+"slam_3m_t": 120.9
+}
+],
+"gyro_tail 켬": [
+{
+"file": "run_20261223_073057.sarlog",
+"duration": 502.4,
+"people": 8,
+"found": 5,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 188.5,
+"Person_04_Waving": 124.0,
+"Person_05_Curled": 83.8,
+"Person_06_LyingBack": 139.7,
+"Person_07_LyingFront": 33.7
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 188.5,
+"coverage_95": null,
+"coverage_end": 0.776,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.245
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.402
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.59
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.759
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.774
+}
+],
+"home_gt_min": 0.43,
+"home_gt_min_t": 484.5,
+"slam_err_mean": 0.465,
+"slam_err_max": 1.14,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_073948.sarlog",
+"duration": 550.3,
+"people": 8,
+"found": 3,
+"false": 9,
+"false_t": [
+48.1,
+154.5,
+179.4,
+242.3,
+315.9,
+337.2,
+416.0,
+416.9,
+420.0
+],
+"found_t": {
+"Person_00_Sitting": 99.8,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": null,
+"Person_05_Curled": 112.8,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 17.7
+},
+"horizon": 600.0,
+"found_by_horizon": 3,
+"mean_find_time": null,
+"last_find": 112.8,
+"coverage_95": null,
+"coverage_end": 0.781,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.252
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.301
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.436
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.739
+},
+{
+"t": 450,
+"found": 3,
+"coverage": 0.763
+}
+],
+"home_gt_min": 16.7,
+"home_gt_min_t": 526.4,
+"slam_err_mean": 23.706,
+"slam_err_max": 53.72,
+"slam_3m_t": 143.9
+},
+{
+"file": "run_20261223_074929.sarlog",
+"duration": 542.2,
+"people": 8,
+"found": 6,
+"false": 9,
+"false_t": [
+24.8,
+31.3,
+32.6,
+65.3,
+78.5,
+86.7,
+191.5,
+194.1,
+395.6
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 237.2,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 123.5,
+"Person_04_Waving": 164.6,
+"Person_05_Curled": 83.4,
+"Person_06_LyingBack": 349.7,
+"Person_07_LyingFront": 4.9
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 349.7,
+"coverage_95": null,
+"coverage_end": 0.929,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.231
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.376
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.522
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.745
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.899
+}
+],
+"home_gt_min": 0.48,
+"home_gt_min_t": 524.5,
+"slam_err_mean": 0.276,
+"slam_err_max": 0.75,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_075900.sarlog",
+"duration": 546.4,
+"people": 8,
+"found": 5,
+"false": 3,
+"false_t": [
+22.7,
+37.2,
+176.8
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 284.8,
+"Person_04_Waving": 115.1,
+"Person_05_Curled": 58.3,
+"Person_06_LyingBack": 122.4,
+"Person_07_LyingFront": 12.0
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 284.8,
+"coverage_95": null,
+"coverage_end": 0.732,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.251
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.455
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.568
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.695
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.727
+}
+],
+"home_gt_min": 0.33,
+"home_gt_min_t": 528.6,
+"slam_err_mean": 0.501,
+"slam_err_max": 1.32,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_080834.sarlog",
+"duration": 564.0,
+"people": 8,
+"found": 5,
+"false": 2,
+"false_t": [
+188.5,
+543.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 222.5,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 89.8,
+"Person_05_Curled": 58.7,
+"Person_06_LyingBack": 349.3,
+"Person_07_LyingFront": 8.5
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 349.3,
+"coverage_95": 351.7364501953125,
+"coverage_end": 0.998,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.261
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.487
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.585
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.801
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.995
+}
+],
+"home_gt_min": 0.5,
+"home_gt_min_t": 545.9,
+"slam_err_mean": 0.353,
+"slam_err_max": 0.81,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_081825.sarlog",
+"duration": 571.2,
+"people": 8,
+"found": 5,
+"false": 4,
+"false_t": [
+247.0,
+330.1,
+342.9,
+423.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 164.3,
+"Person_04_Waving": 113.6,
+"Person_05_Curled": 51.3,
+"Person_06_LyingBack": 120.6,
+"Person_07_LyingFront": 8.3
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 164.3,
+"coverage_95": null,
+"coverage_end": 0.931,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.302
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.507
+},
+{
+"t": 180,
+"found": 5,
+"coverage": 0.655
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.736
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.859
+}
+],
+"home_gt_min": 0.04,
+"home_gt_min_t": 553.4,
+"slam_err_mean": 1.712,
+"slam_err_max": 4.91,
+"slam_3m_t": 358.3
+},
+{
+"file": "run_20261223_082826.sarlog",
+"duration": 541.2,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 180.6,
+"Person_02_LyingBack_Indoor": 105.5,
+"Person_03_LyingFront_Indoor": 432.3,
+"Person_04_Waving": 345.5,
+"Person_05_Curled": 75.3,
+"Person_06_LyingBack": 341.6,
+"Person_07_LyingFront": 23.6
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 432.3,
+"coverage_95": null,
+"coverage_end": 0.911,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.23
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.414
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.659
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.723
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.911
+}
+],
+"home_gt_min": 0.22,
+"home_gt_min_t": 523.1,
+"slam_err_mean": 0.333,
+"slam_err_max": 1.09,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_083757.sarlog",
+"duration": 658.8,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 38.3,
+"Person_02_LyingBack_Indoor": 34.8,
+"Person_03_LyingFront_Indoor": 165.7,
+"Person_04_Waving": 195.4,
+"Person_05_Curled": 262.6,
+"Person_06_LyingBack": 195.6,
+"Person_07_LyingFront": 17.3
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": 188.7,
+"last_find": 262.6,
+"coverage_95": 401.8494567871094,
+"coverage_end": 0.972,
+"curve": [
+{
+"t": 60,
+"found": 3,
+"coverage": 0.241
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.397
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.611
+},
+{
+"t": 300,
+"found": 7,
+"coverage": 0.92
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.972
+},
+{
+"t": 600,
+"found": 7,
+"coverage": 0.973
+}
+],
+"home_gt_min": 1.77,
+"home_gt_min_t": 636.9,
+"slam_err_mean": 0.129,
+"slam_err_max": 0.4,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_084922.sarlog",
+"duration": 597.0,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 338.4,
+"Person_02_LyingBack_Indoor": 494.7,
+"Person_03_LyingFront_Indoor": 138.6,
+"Person_04_Waving": 168.5,
+"Person_05_Curled": 53.9,
+"Person_06_LyingBack": 180.6,
+"Person_07_LyingFront": 8.8
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 494.7,
+"coverage_95": 391.65460205078125,
+"coverage_end": 0.953,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.29
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.522
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.667
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.741
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.952
+}
+],
+"home_gt_min": 0.78,
+"home_gt_min_t": 579.2,
+"slam_err_mean": 0.28,
+"slam_err_max": 0.66,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_114233.sarlog",
+"duration": 567.0,
+"people": 8,
+"found": 5,
+"false": 1,
+"false_t": [
+370.8
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 83.3,
+"Person_02_LyingBack_Indoor": 46.6,
+"Person_03_LyingFront_Indoor": 181.7,
+"Person_04_Waving": 282.1,
+"Person_05_Curled": null,
+"Person_06_LyingBack": 233.3,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 282.1,
+"coverage_95": 402.3895263671875,
+"coverage_end": 0.971,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.221
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.378
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.567
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.736
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.97
+}
+],
+"home_gt_min": 0.31,
+"home_gt_min_t": 548.5,
+"slam_err_mean": 1.496,
+"slam_err_max": 5.51,
+"slam_3m_t": 340.2
+},
+{
+"file": "run_20261223_115228.sarlog",
+"duration": 486.5,
+"people": 8,
+"found": 7,
+"false": 1,
+"false_t": [
+121.7
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 118.9,
+"Person_02_LyingBack_Indoor": 57.6,
+"Person_03_LyingFront_Indoor": 229.6,
+"Person_04_Waving": 256.0,
+"Person_05_Curled": 423.5,
+"Person_06_LyingBack": 259.3,
+"Person_07_LyingFront": 17.6
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 423.5,
+"coverage_95": null,
+"coverage_end": 0.91,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.217
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.324
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.467
+},
+{
+"t": 300,
+"found": 6,
+"coverage": 0.75
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.908
+}
+],
+"home_gt_min": 0.39,
+"home_gt_min_t": 468.6,
+"slam_err_mean": 0.435,
+"slam_err_max": 1.59,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_120102.sarlog",
+"duration": 558.9,
+"people": 8,
+"found": 7,
+"false": 3,
+"false_t": [
+51.4,
+248.6,
+539.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 473.8,
+"Person_02_LyingBack_Indoor": 512.3,
+"Person_03_LyingFront_Indoor": 187.3,
+"Person_04_Waving": 256.3,
+"Person_05_Curled": 66.7,
+"Person_06_LyingBack": 259.8,
+"Person_07_LyingFront": 14.2
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 512.3,
+"coverage_95": null,
+"coverage_end": 0.874,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.26
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.488
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.593
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.687
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.738
+}
+],
+"home_gt_min": 7.71,
+"home_gt_min_t": 538.6,
+"slam_err_mean": 0.853,
+"slam_err_max": 2.83,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_121047.sarlog",
+"duration": 542.8,
+"people": 8,
+"found": 6,
+"false": 4,
+"false_t": [
+41.6,
+93.1,
+215.4,
+216.2
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 243.9,
+"Person_02_LyingBack_Indoor": null,
+"Person_03_LyingFront_Indoor": 168.8,
+"Person_04_Waving": 140.2,
+"Person_05_Curled": 77.6,
+"Person_06_LyingBack": 374.2,
+"Person_07_LyingFront": 10.6
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 374.2,
+"coverage_95": 381.87237548828125,
+"coverage_end": 0.997,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.204
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.317
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.522
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.762
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.993
+}
+],
+"home_gt_min": 0.45,
+"home_gt_min_t": 524.6,
+"slam_err_mean": 0.221,
+"slam_err_max": 0.8,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_122017.sarlog",
+"duration": 522.5,
+"people": 8,
+"found": 6,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 35.0,
+"Person_02_LyingBack_Indoor": 33.1,
+"Person_03_LyingFront_Indoor": 227.2,
+"Person_04_Waving": 323.9,
+"Person_05_Curled": null,
+"Person_06_LyingBack": 312.3,
+"Person_07_LyingFront": 17.4
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 323.9,
+"coverage_95": null,
+"coverage_end": 0.802,
+"curve": [
+{
+"t": 60,
+"found": 3,
+"coverage": 0.247
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.378
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.541
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.745
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.801
+}
+],
+"home_gt_min": 0.25,
+"home_gt_min_t": 504.8,
+"slam_err_mean": 0.374,
+"slam_err_max": 0.85,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_122926.sarlog",
+"duration": 549.9,
+"people": 8,
+"found": 3,
+"false": 3,
+"false_t": [
+49.0,
+177.9,
+295.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 80.7,
+"Person_02_LyingBack_Indoor": 35.3,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": null,
+"Person_05_Curled": null,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 9.8
+},
+"horizon": 600.0,
+"found_by_horizon": 3,
+"mean_find_time": null,
+"last_find": 80.7,
+"coverage_95": null,
+"coverage_end": 0.946,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.252
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.378
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.587
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.893
+},
+{
+"t": 450,
+"found": 3,
+"coverage": 0.934
+}
+],
+"home_gt_min": 7.8,
+"home_gt_min_t": 528.7,
+"slam_err_mean": 4.619,
+"slam_err_max": 11.41,
+"slam_3m_t": 123.3
+},
+{
+"file": "run_20261223_123905.sarlog",
+"duration": 556.1,
+"people": 8,
+"found": 5,
+"false": 4,
+"false_t": [
+92.7,
+182.2,
+188.2,
+505.7
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 219.0,
+"Person_02_LyingBack_Indoor": 478.2,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 334.0,
+"Person_05_Curled": 60.7,
+"Person_06_LyingBack": null,
+"Person_07_LyingFront": 15.3
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 478.2,
+"coverage_95": 351.8273010253906,
+"coverage_end": 0.995,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.255
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.448
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.541
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.801
+},
+{
+"t": 450,
+"found": 4,
+"coverage": 0.991
+}
+],
+"home_gt_min": 0.27,
+"home_gt_min_t": 538.2,
+"slam_err_mean": 1.033,
+"slam_err_max": 3.68,
+"slam_3m_t": 396.3
+},
+{
+"file": "run_20261223_124850.sarlog",
+"duration": 537.9,
+"people": 8,
+"found": 7,
+"false": 4,
+"false_t": [
+294.3,
+297.3,
+314.5,
+384.3
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 49.9,
+"Person_02_LyingBack_Indoor": 20.5,
+"Person_03_LyingFront_Indoor": 167.7,
+"Person_04_Waving": 215.0,
+"Person_05_Curled": 352.1,
+"Person_06_LyingBack": 218.8,
+"Person_07_LyingFront": 482.5
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 482.5,
+"coverage_95": 392.2822265625,
+"coverage_end": 0.974,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.281
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.405
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.611
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.747
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.962
+}
+],
+"home_gt_min": 2.46,
+"home_gt_min_t": 514.9,
+"slam_err_mean": 0.27,
+"slam_err_max": 2.83,
+"slam_3m_t": null
+},
+{
+"file": "run_20261223_125815.sarlog",
+"duration": 496.5,
+"people": 8,
+"found": 7,
+"false": 4,
+"false_t": [
+15.0,
+27.0,
+68.2,
+138.8
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 395.6,
+"Person_02_LyingBack_Indoor": 460.0,
+"Person_03_LyingFront_Indoor": 316.1,
+"Person_04_Waving": 130.7,
+"Person_05_Curled": 97.5,
+"Person_06_LyingBack": 145.6,
+"Person_07_LyingFront": 5.2
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 460.0,
+"coverage_95": null,
+"coverage_end": 0.928,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.263
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.342
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.544
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.659
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.929
+}
+],
+"home_gt_min": 0.16,
+"home_gt_min_t": 478.5,
+"slam_err_mean": 0.21,
+"slam_err_max": 0.71,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_115723.sarlog",
+"duration": 451.2,
+"people": 8,
+"found": 7,
+"false": 5,
+"false_t": [
+70.3,
+143.4,
+299.3,
+299.6,
+318.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 371.3,
+"Person_02_LyingBack_Indoor": 415.6,
+"Person_03_LyingFront_Indoor": 215.8,
+"Person_04_Waving": 158.2,
+"Person_05_Curled": 97.2,
+"Person_06_LyingBack": 176.1,
+"Person_07_LyingFront": 8.4
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 415.6,
+"coverage_95": null,
+"coverage_end": 0.94,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.268
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.341
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.521
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.766
+},
+{
+"t": 450,
+"found": 7,
+"coverage": 0.94
+}
+],
+"home_gt_min": 0.1,
+"home_gt_min_t": 432.9,
+"slam_err_mean": 0.286,
+"slam_err_max": 0.81,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_122919.sarlog",
+"duration": 545.9,
+"people": 8,
+"found": 6,
+"false": 2,
+"false_t": [
+73.3,
+75.0
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": null,
+"Person_02_LyingBack_Indoor": 25.2,
+"Person_03_LyingFront_Indoor": 349.1,
+"Person_04_Waving": 276.3,
+"Person_05_Curled": 235.4,
+"Person_06_LyingBack": 295.3,
+"Person_07_LyingFront": 9.1
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 349.1,
+"coverage_95": null,
+"coverage_end": 0.932,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.256
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.3
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.37
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.687
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.932
+}
+],
+"home_gt_min": 0.19,
+"home_gt_min_t": 527.0,
+"slam_err_mean": 0.358,
+"slam_err_max": 2.41,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_123939.sarlog",
+"duration": 564.3,
+"people": 8,
+"found": 6,
+"false": 3,
+"false_t": [
+249.0,
+415.6,
+436.2
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 62.4,
+"Person_02_LyingBack_Indoor": 29.9,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 170.0,
+"Person_05_Curled": 265.3,
+"Person_06_LyingBack": 171.6,
+"Person_07_LyingFront": 308.1
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 308.1,
+"coverage_95": 291.3212890625,
+"coverage_end": 0.972,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.247
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.465
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.662
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.953
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.967
+}
+],
+"home_gt_min": 0.23,
+"home_gt_min_t": 545.6,
+"slam_err_mean": 0.356,
+"slam_err_max": 1.2,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_124929.sarlog",
+"duration": 566.3,
+"people": 8,
+"found": 7,
+"false": 0,
+"false_t": [],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 31.0,
+"Person_02_LyingBack_Indoor": 24.6,
+"Person_03_LyingFront_Indoor": 177.9,
+"Person_04_Waving": 274.3,
+"Person_05_Curled": 249.4,
+"Person_06_LyingBack": 277.2,
+"Person_07_LyingFront": 534.8
+},
+"horizon": 600.0,
+"found_by_horizon": 7,
+"mean_find_time": null,
+"last_find": 534.8,
+"coverage_95": 371.71978759765625,
+"coverage_end": 0.962,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.257
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.392
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.588
+},
+{
+"t": 300,
+"found": 6,
+"coverage": 0.906
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.961
+}
+],
+"home_gt_min": 1.05,
+"home_gt_min_t": 547.0,
+"slam_err_mean": 0.254,
+"slam_err_max": 0.66,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_125926.sarlog",
+"duration": 499.7,
+"people": 8,
+"found": 6,
+"false": 2,
+"false_t": [
+44.3,
+213.1
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 177.4,
+"Person_02_LyingBack_Indoor": 115.6,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 302.2,
+"Person_05_Curled": 370.9,
+"Person_06_LyingBack": 302.9,
+"Person_07_LyingFront": 8.8
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 370.9,
+"coverage_95": 361.96490478515625,
+"coverage_end": 0.983,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.288
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.314
+},
+{
+"t": 180,
+"found": 3,
+"coverage": 0.432
+},
+{
+"t": 300,
+"found": 3,
+"coverage": 0.769
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.983
+}
+],
+"home_gt_min": 0.42,
+"home_gt_min_t": 481.6,
+"slam_err_mean": 0.457,
+"slam_err_max": 2.27,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_130814.sarlog",
+"duration": 560.5,
+"people": 8,
+"found": 6,
+"false": 2,
+"false_t": [
+251.2,
+353.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 25.4,
+"Person_02_LyingBack_Indoor": 20.4,
+"Person_03_LyingFront_Indoor": 130.3,
+"Person_04_Waving": 166.3,
+"Person_05_Curled": 295.6,
+"Person_06_LyingBack": 166.8,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 295.6,
+"coverage_95": 341.9487609863281,
+"coverage_end": 0.998,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.277
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.516
+},
+{
+"t": 180,
+"found": 5,
+"coverage": 0.666
+},
+{
+"t": 300,
+"found": 6,
+"coverage": 0.857
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.974
+}
+],
+"home_gt_min": 7.03,
+"home_gt_min_t": 544.2,
+"slam_err_mean": 0.441,
+"slam_err_max": 2.18,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_131805.sarlog",
+"duration": 456.2,
+"people": 8,
+"found": 6,
+"false": 4,
+"false_t": [
+60.9,
+192.8,
+210.9,
+340.5
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 84.0,
+"Person_02_LyingBack_Indoor": 30.7,
+"Person_03_LyingFront_Indoor": 151.9,
+"Person_04_Waving": 336.6,
+"Person_05_Curled": null,
+"Person_06_LyingBack": 319.1,
+"Person_07_LyingFront": 15.1
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 336.6,
+"coverage_95": null,
+"coverage_end": 0.723,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.252
+},
+{
+"t": 120,
+"found": 3,
+"coverage": 0.377
+},
+{
+"t": 180,
+"found": 4,
+"coverage": 0.548
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.695
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.723
+}
+],
+"home_gt_min": 0.35,
+"home_gt_min_t": 437.5,
+"slam_err_mean": 0.222,
+"slam_err_max": 0.78,
+"slam_3m_t": null
+},
+{
+"file": "run_20261224_132607.sarlog",
+"duration": 572.7,
+"people": 8,
+"found": 5,
+"false": 1,
+"false_t": [
+78.0
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 31.5,
+"Person_02_LyingBack_Indoor": 28.1,
+"Person_03_LyingFront_Indoor": null,
+"Person_04_Waving": 238.5,
+"Person_05_Curled": 320.9,
+"Person_06_LyingBack": 240.3,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 5,
+"mean_find_time": null,
+"last_find": 320.9,
+"coverage_95": 341.7181701660156,
+"coverage_end": 0.999,
+"curve": [
+{
+"t": 60,
+"found": 2,
+"coverage": 0.248
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.385
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.458
+},
+{
+"t": 300,
+"found": 4,
+"coverage": 0.786
+},
+{
+"t": 450,
+"found": 5,
+"coverage": 0.998
+}
+],
+"home_gt_min": 0.57,
+"home_gt_min_t": 549.1,
+"slam_err_mean": 0.752,
+"slam_err_max": 4.28,
+"slam_3m_t": 560.4
+},
+{
+"file": "run_20261224_133609.sarlog",
+"duration": 586.2,
+"people": 8,
+"found": 6,
+"false": 1,
+"false_t": [
+486.9
+],
+"found_t": {
+"Person_00_Sitting": null,
+"Person_01_LyingFront_Buried": 73.8,
+"Person_02_LyingBack_Indoor": 39.0,
+"Person_03_LyingFront_Indoor": 420.3,
+"Person_04_Waving": 203.2,
+"Person_05_Curled": 267.8,
+"Person_06_LyingBack": 204.7,
+"Person_07_LyingFront": null
+},
+"horizon": 600.0,
+"found_by_horizon": 6,
+"mean_find_time": null,
+"last_find": 420.3,
+"coverage_95": 291.7199405133724,
+"coverage_end": 0.999,
+"curve": [
+{
+"t": 60,
+"found": 1,
+"coverage": 0.239
+},
+{
+"t": 120,
+"found": 2,
+"coverage": 0.409
+},
+{
+"t": 180,
+"found": 2,
+"coverage": 0.6
+},
+{
+"t": 300,
+"found": 5,
+"coverage": 0.963
+},
+{
+"t": 450,
+"found": 6,
+"coverage": 0.998
+}
+],
+"home_gt_min": 0.36,
+"home_gt_min_t": 565.4,
+"slam_err_mean": 1.095,
+"slam_err_max": 2.61,
+"slam_3m_t": null
+}
+]
+}

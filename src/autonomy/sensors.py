@@ -36,6 +36,7 @@ class Scan:
     range_max: float
     ranges: np.ndarray      # (n,) float32, 0 = 반사 없음
     imu: np.ndarray | None = None   # (k, 3) [t, gyro_z rad/s, acc_x m/s²] 지난 스캔 뒤 IMU 샘플 (t는 스캔 시각 기준 절대 시각). 없으면 None
+    imu_dt: np.ndarray | None = None   # (k,) 샘플마다 실제로 잰 시간 (s). 끝이 스캔 시각보다 0~50 ms 앞설 수 있음 (Unity가 덜 찬 조각을 다음 패킷에 보냄)
 
     @property
     def angles(self) -> np.ndarray:
@@ -46,14 +47,14 @@ class Scan:
     def parse(cls, body: bytes | memoryview) -> "Scan":
         seq, t, ox, oy, oth, gx, gy, gth, amin, ainc, rmax, n = _HEADER.unpack_from(body, 0)
         ranges = np.frombuffer(body, dtype="<f4", count=n, offset=_HEADER.size).astype(np.float32)
-        imu = None
+        imu = imu_dt = None
         off = _HEADER.size + 4 * n
         if len(body) >= off + 2:                     # 2026-12-07 추가 꼬리: uint16 k | (float32 dt, gyro, acc)[k] (옛 녹화에는 없음)
             (k,) = struct.unpack_from("<H", body, off)
             raw = np.frombuffer(body, dtype="<f4", count=3 * k, offset=off + 2).reshape(k, 3).astype(np.float64)
-            imu = raw.copy()
+            imu, imu_dt = raw.copy(), raw[:, 0]
             imu[:, 0] = t - (np.cumsum(raw[::-1, 0])[::-1] - raw[:, 0])     # 마지막 샘플 = 스캔 시각, 앞 샘플은 dt만큼씩 앞
-        return cls(seq, t, np.array([ox, oy, oth]), np.array([gx, gy, gth]), amin, ainc, rmax, ranges, imu)
+        return cls(seq, t, np.array([ox, oy, oth]), np.array([gx, gy, gth]), amin, ainc, rmax, ranges, imu, imu_dt)
 
 
 @dataclass
