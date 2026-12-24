@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import cv2
 import numpy as np
 
+from .grid import OccupancyGrid
 from .sensors import Scan
 
 
@@ -51,7 +52,7 @@ class ScanMatcher:
                  search_xy: float = 0.4, search_th: float = np.radians(4.0), odom_weight: float = 0.02,
                  min_score: float = 0.25, min_gain: float = 0.01,
                  degen_delta: float = 0.0, degen_spread: float = 0.08,
-                 rot_limit: float = 0.0, rot_quiet: float = 1.0):
+                 rot_limit: float = 0.0, rot_quiet: float = 1.0, dyn_cell: float = 0.0):
         self.origin = np.asarray(origin, float)
         self.res = res
         self.w = int(np.ceil(size_m[0] / res))
@@ -65,6 +66,9 @@ class ScanMatcher:
         self.degen_spread = degen_spread
         self.rot_limit, self.rot_quiet = rot_limit, rot_quiet   # > 0이면 이어진 회전 보정의 합(rad)을 제한, rot_quiet초 동안 보정이 없으면 다시 0부터 (0 = 끔)
         self._rot_sum, self._rot_t = 0.0, -np.inf
+        # > 0이면 움직이는 점(빔이 지나가 확실히 빈 칸에 새로 찍힌 점)을 정합·장애물 점 지도에서 뺌, 값 = 빈 칸 격자 크기 m (0 = 끔)
+        self.free = OccupancyGrid(origin, size_m, dyn_cell) if dyn_cell > 0 else None
+        self.last_pts: np.ndarray | None = None                   # 이번 스캔에서 지도에 쌓은 끝점 (로봇 기준) — 루프 클로저가 같은 점을 씀
         self.start_pose: np.ndarray | None = None   # 지도 기준 시작 위치 (None = 첫 주행 기록 위치). 시뮬에서 세계 좌표와 맞추려고 쓰며 정합에는 쓰지 않음
         self.pose: np.ndarray | None = None
         self._odom_prev: np.ndarray | None = None
@@ -86,6 +90,16 @@ class ScanMatcher:
         a = s.angles[:: self.beam_step]
         ok = (r > 0.3) & (r < self.max_range)
         return np.stack([np.cos(a[ok]) * r[ok], np.sin(a[ok]) * r[ok]], axis=-1)
+
+    def _moving(self, pts: np.ndarray, pose: np.ndarray) -> np.ndarray:
+        """확실히 빈 칸에 찍힌 끝점 (True = 뺌). 장애물 옆 칸은 봐줌: 위치 오차로 벽 점이 옆 칸에 찍혀도 벽은 정합에 써야 함."""
+        g = self.free
+        c, s = np.cos(pose[2]), np.sin(pose[2])
+        q = g.to_cell(pts @ np.array([[c, s], [-s, c]]) + pose[:2])
+        x, y = np.clip(q[:, 0], 1, g.w - 2), np.clip(q[:, 1], 1, g.h - 2)
+        own = g.logodds[y, x] <= g.settled_free
+        near = np.max([g.logodds[y + j, x + i] for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
+        return own & (near <= 0)
 
     # ── likelihood field ──
     def _build_field(self, center: np.ndarray) -> None:
@@ -154,6 +168,9 @@ class ScanMatcher:
         self._odom_prev = s.odom.copy()
         self.last = None                         # 이번 스캔에서 정합을 안 했으면 None (지도 점이 아직 적음)
         pts = self._endpoints(s)
+        every = pts
+        if self.free is not None:
+            pts = pts[~self._moving(pts, self.pose)]      # 큰 차가 시야를 덮어 20개도 안 남으면 아래에서 정합을 건너뛰고 예측을 믿음
 
         if self.n_points >= self.min_points and len(pts) >= 20:
             if (self._field is None or self._field_age >= 10 or
@@ -191,6 +208,10 @@ class ScanMatcher:
                 self.stats["skipped"] += 1
             self._field_age += 1
 
+        if self.free is not None:
+            pts = every[~self._moving(every, self.pose)]
+            self.free.integrate(s, self.pose)
+        self.last_pts = pts
         self._add(pts, self.pose)
         return self.pose.copy()
 
@@ -217,3 +238,6 @@ class ScanMatcher:
         self.hits = np.minimum(counts, 200).astype(np.uint8).reshape(self.h, self.w)
         self.n_points = int((self.hits > 0).sum())
         self._field = None
+        if self.free is not None:       # shortcut: 빈 칸 격자는 비우고 새로 쌓음 (다시 본 칸부터 몇 스캔 뒤 동작), 루프 클로저가 잦아지면 키프레임으로 다시 만들기
+            f = self.free
+            self.free = OccupancyGrid(f.origin, (f.w * f.cell, f.h * f.cell), f.cell)

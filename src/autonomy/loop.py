@@ -91,7 +91,7 @@ class LoopCloser:
         if self._last_pose is not None:
             self._path += float(np.hypot(*(pose[:2] - self._last_pose[:2])))
         self._last_pose = pose.copy()
-        pts = self.m._endpoints(s)
+        pts = self.m.last_pts
         if len(pts) < 20:
             return
         if self.kfs:
