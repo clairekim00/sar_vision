@@ -1,23 +1,22 @@
 #!/usr/bin/env bash
-# Unity N회 자동 실주행: demo.sh(+ SAR_SURVIVOR_CHECK=verify) 띄움 → Ctrl+P로 Play → 출발점 도착 자동 종료 기다림 → Play 끔 → 반복.
+# Unity N회 자동 실주행: demo.sh(+ SAR_SURVIVOR_CHECK=verify) 띄움 → SARBridge로 Play → 출발점 도착 자동 종료 기다림 → Play 끔 → 반복.
 # 끝에 녹화 N개를 eval_mission으로 묶어 reports/<날짜>_unity_batch.json.
 #   tools/unity_batch.sh [N=10] [한 회 제한 초=1200]
 #   SAR_DYN_CELL=0.25 tools/unity_batch.sh 9     움직이는 점을 정합에서 빼고 주행 (끝의 재생 평가도 같은 값으로)
-# 전제: Unity 에디터에 SARCity 씬이 열려 있음. 도는 동안 Unity 창이 맨 앞이 될 수 있어야 함 (다른 창이 잡고 있으면 키를 안 보내고 재시도).
+# 전제: Unity 에디터에 SARCity 씬이 열려 있고 Play가 꺼져 있음. 도는 동안 다른 창을 써도 됨.
 set -u
 cd "$(dirname "$0")/.."
 n=${1:-10}; limit=${2:-1200}
-ps1=$(wslpath -w "$PWD/tools/unity_keys.ps1")
-upid=$(powershell.exe -NoProfile -Command "(Get-Process Unity -ErrorAction SilentlyContinue | Where-Object MainWindowTitle).Id" | tr -d '\r' | head -1)
-[ -n "$upid" ] || { echo "Unity 에디터가 안 열려 있음"; exit 1; }
-key() {   # Unity가 맨 앞일 때만 보냄, 3번까지 재시도
-    for _ in 1 2 3; do
-        r=$(powershell.exe -NoProfile -ExecutionPolicy Bypass -File "$ps1" "$upid" "$1" | tr -d '\r')
-        [[ $r == sent* ]] && { echo "$r"; return 0; }
-        sleep 2
-    done
-    echo "실패: $r"; return 1
+bridge=${SAR_UNITY_DIR:-/mnt/c/sar_vision/sim}/SARBridge      # 에디터가 0.5초마다 cmd.txt를 읽음 (Editor/SarBridge.cs) → Unity 창이 맨 앞이 아니어도 됨
+state() { cut -d' ' -f1 "$bridge/state.txt" 2>/dev/null; }
+play() {   # play|stop 을 보내고 실제 상태가 바뀔 때까지 (30초) 기다림
+    local want=playing; [ "$1" = stop ] && want=idle
+    echo "$1" > "$bridge/cmd.txt"
+    for _ in $(seq 60); do [ "$(state)" = "$want" ] && { echo "$want"; return 0; }; sleep 0.5; done
+    rm -f "$bridge/cmd.txt"; echo "실패: 상태 $(state)"; return 1      # 안 읽힌 명령이 나중에 실행되지 않게 지움
 }
+[ -n "$(powershell.exe -NoProfile -Command "(Get-Process Unity -ErrorAction SilentlyContinue | Where-Object MainWindowTitle).Id" | tr -d '\r')" ] || { echo "Unity 에디터가 안 열려 있음"; exit 1; }
+[ "$(state)" = idle ] || { echo "Unity가 대기 상태가 아님 ($(state)) → Play를 끄고 다시"; exit 1; }
 if ss -ltn | grep -q ':5005 '; then echo "포트 5005를 이미 다른 프로세스가 씀 (다른 배치·demo.sh?) → 중단"; ss -ltnp | grep ':5005 '; exit 1; fi
 dir=.bg/unity_batch_$(date +%Y%m%d_%H%M%S); mkdir -p "$dir"
 recs=()
@@ -27,17 +26,17 @@ for i in $(seq 1 "$n"); do
     py=$!
     for _ in $(seq 90); do ss -ltnp | grep ':5005 ' | grep -q "pid=$py," && break; kill -0 "$py" 2>/dev/null || break; sleep 1; done
     ss -ltnp | grep ':5005 ' | grep -q "pid=$py," || { echo "[$i/$n] Python이 5005를 못 열음 → 중단 (로그 $dir/run$i.log)"; kill -INT "$py" 2>/dev/null; break; }
-    if ! r=$(key '^p'); then   # Play가 안 켜졌는데 나중에 ^p를 보내면 오히려 Play를 켬 → 이 회차는 건너뜀
-        echo "[$i/$n] $(date +%T) Play 키 $r → 건너뜀"; kill -INT "$py"; wait "$py"; sleep 5; continue
-    fi
+    if ! r=$(play play); then echo "[$i/$n] $(date +%T) Play $r → 중단"; kill -INT "$py"; wait "$py"; break; fi
     echo "[$i/$n] $(date +%T) Play: $r"
     t0=$(date +%s)
     while kill -0 "$py" 2>/dev/null && (( $(date +%s) - t0 < limit )); do sleep 5; done
     if kill -0 "$py" 2>/dev/null; then echo "[$i/$n] ${limit}초 넘음 → 중단"; kill -INT "$py"; fi
     wait "$py"; code=$?
-    echo "[$i/$n] $(( $(date +%s) - t0 ))초 (exit $code), Play 끔: $(key '^p')"
+    took=$(( $(date +%s) - t0 )); off=$(play stop); stopped=$?
+    echo "[$i/$n] ${took}초 (exit $code), Play 끔: $off"
     rec=$(ls -t logs/autonomy/run_*.sarlog 2>/dev/null | head -1)
     if [ "$rec" != "$last" ]; then recs+=("$rec"); else echo "[$i/$n] 새 녹화 없음 (Play 안 됨?)"; fi
+    [ "$stopped" = 0 ] || { echo "[$i/$n] Play가 안 꺼짐 → 중단"; break; }
     sleep 15    # Play 종료·도메인 정리 대기
 done
 echo "녹화 ${#recs[@]}개: ${recs[*]}"
