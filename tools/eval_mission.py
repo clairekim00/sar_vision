@@ -39,10 +39,11 @@ def load_gt_grid(path: Path) -> GtGrid | None:
     return None
 
 
-def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True) -> tuple[MappingSession, float, float]:
+def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True, dyn_cell: float = 0.0) -> tuple[MappingSession, float, float, np.ndarray]:
     # ekf: 녹화에 IMU가 있으면 실주행처럼 EKF 예측을 스캔 정합에 씀 (IMU 없는 녹화에선 효과 없음).
     # 슬립 켠 녹화를 EKF 없이 재생하면 정합이 지도 밖으로 벗어나 멈춤 (2026-12-08 run_20261207_235022)
-    s = MappingSession(0.5, ekf=ekf)
+    s = MappingSession(0.5, ekf=ekf, matcher_kwargs={"dyn_cell": dyn_cell})
+    err = []                                 # (시각, 스캔 정합 위치 오차 m) — 스캔마다
     t0 = t1 = None
     for it in read_recording(path):
         if gt_grid is not None and s.gt_grid is None and not isinstance(it, GtGrid):
@@ -59,7 +60,8 @@ def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True) -> tuple
             s.on_scan(it)
             t0 = it.t if t0 is None else t0
             t1 = it.t
-    return s, t0 or 0.0, t1 or 0.0
+            err.append((it.t - t0, float(np.hypot(*(s.pose["slam"][:2] - it.gt[:2])))))
+    return s, t0 or 0.0, t1 or 0.0, np.array(err).reshape(-1, 2)
 
 
 def coverage_at(timeline: list, t: float) -> float | None:
@@ -74,8 +76,8 @@ def first_time(timeline: list, level: float, t0: float) -> float | None:
     return None
 
 
-def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: float = 600.0, home_after: float = 300.0) -> dict | None:
-    s, t0, t1 = replay(path, gt_grid)
+def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: float = 600.0, home_after: float = 300.0, dyn_cell: float = 0.0) -> dict | None:
+    s, t0, t1, err = replay(path, gt_grid, dyn_cell=dyn_cell)
     r = s.locator.evaluate(min_n)
     if r is None:
         return None
@@ -97,6 +99,7 @@ def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: flo
             break
         cov = coverage_at(s.timeline, t0 + c)
         curve.append({"t": c, "found": sum(v <= c for v in times), "coverage": None if cov is None else round(cov, 3)})
+    off = err[err[:, 1] > 3.0, 0]             # 위치 오차가 3 m를 넘은 시각들
     return {
         "file": path.name, "duration": round(dur, 1), "people": r["people"], "found": len(times),
         "false": len(r["false_t"]), "false_t": [round(t - t0, 1) for t in r["false_t"]],
@@ -105,6 +108,8 @@ def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: flo
         "coverage_95": first_time(s.timeline, 0.95, t0), "coverage_end": round(s.timeline[-1][2], 3) if s.timeline else None,
         "curve": curve,
         "home_gt_min": None if best[0] is None else round(best[0], 2), "home_gt_min_t": None if best[1] is None else round(best[1], 1),
+        "slam_err_mean": round(float(err[:, 1].mean()), 3), "slam_err_max": round(float(err[:, 1].max()), 2),
+        "slam_3m_t": round(float(off[0]), 1) if len(off) else None,
     }
 
 
@@ -112,6 +117,7 @@ def show(r: dict) -> None:
     print(f"{r['file']}: 주행 {r['duration']:.0f}초, 정답 {r['people']}명 중 {r['found']}명 찾음, 거짓 확정 {r['false']}개")
     if r.get("home_gt_min") is not None:
         print(f"  출발점까지 실제 최소 거리 (300초 뒤, 정답 위치) {r['home_gt_min']:.2f} m ({r['home_gt_min_t']:.0f}초)")
+    print(f"  위치 오차 (스캔 정합) 평균 {r['slam_err_mean']:.2f} m, 최대 {r['slam_err_max']:.2f} m, 3 m 넘은 시각 {'없음' if r['slam_3m_t'] is None else str(r['slam_3m_t']) + '초'}")
     for name, t in sorted(r["found_t"].items(), key=lambda kv: (kv[1] is None, kv[1] or 0)):
         print(f"  {name.replace('Person_', ''):<22} {'못 찾음' if t is None else f'{t:6.1f}초'}")
     h = r["horizon"]
@@ -132,11 +138,12 @@ def main() -> None:
     ap.add_argument("--json", type=Path, help="결과를 JSON으로 저장")
     ap.add_argument("--horizon", type=float, default=600.0, help="평균 발견 시간의 기준 시간 (초)")
     ap.add_argument("--gt-grid-from", type=Path, help="정답 격자가 없는 녹화용: 같은 장면의 이 녹화에서 정답 격자를 가져옴 (탐색률 계산에만 씀)")
+    ap.add_argument("--dyn-cell", type=float, default=0.0, help="움직이는 점 빼기 (실주행의 SAR_DYN_CELL과 같은 값으로 재생해야 실주행과 맞음)")
     args = ap.parse_args()
     gt = load_gt_grid(args.gt_grid_from) if args.gt_grid_from else None
     out = []
     for f in args.files:
-        r = evaluate(f, args.min_n, gt, args.horizon)
+        r = evaluate(f, args.min_n, gt, args.horizon, dyn_cell=args.dyn_cell)
         if r is None:
             print(f"{f.name}: 정답 조난자 위치(gt_people)가 없는 녹화라 건너뜀")
             continue
