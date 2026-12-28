@@ -1,4 +1,6 @@
-# SAR Vision 개발 계획
+# SAR Vision 개발 계획 (보관)
+
+> 2026년 11월 말 – 12-11의 옛 계획. 12-28에 `docs/PLAN.md`에서 옮김. 저장소 비공개 등 지금과 다른 내용이 있다. 지금 구조는 [ARCHITECTURE.md](../ARCHITECTURE.md), 결론은 [FINDINGS.md](../FINDINGS.md).
 
 YOLO(ultralytics) 기반 수색·구조(SAR) 인명 탐지 시스템. 화면은 Unity가 담당 (GUI 없음, 2026-11-26 결정).
 
