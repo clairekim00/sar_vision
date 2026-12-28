@@ -5,6 +5,7 @@
 #   SAR_GYRO_TAIL=1 tools/unity_batch.sh 9       빠진 자이로 조각을 채우고 주행
 #   SAR_START_STILL=1 tools/unity_batch.sh 9     도는 중이면 멈춰 세운 뒤 지도 시작
 #   SAR_DYN_CELL=0.25 tools/unity_batch.sh 9     움직이는 점을 정합에서 빼고 주행 (끝의 재생 평가도 같은 값으로)
+#   SAR_FIELD_EVERY=1 tools/unity_batch.sh 9    정합 점수판을 매 스캔 다시 만들며 주행
 # 전제: Unity 에디터에 SARCity 씬이 열려 있고 Play가 꺼져 있음. 도는 동안 다른 창을 써도 됨.
 set -u
 cd "$(dirname "$0")/.."
@@ -45,5 +46,5 @@ echo "녹화 ${#recs[@]}개: ${recs[*]}"
 [ ${#recs[@]} -gt 0 ] || exit 1
 mj="reports/$(date +%F)_unity_batch.json"
 [ -e "$mj" ] && mj="reports/$(date +%F_%H%M)_unity_batch.json"   # 같은 날 두 번째 묶음이 앞 결과를 덮지 않게
-.venv/bin/python tools/eval_mission.py "${recs[@]}" --json "$mj" --dyn-cell "${SAR_DYN_CELL:-0}" $([[ ${SAR_GYRO_TAIL:-0} =~ ^(1|true|yes|on)$ ]] && echo --gyro-tail) $([[ ${SAR_START_STILL:-0} =~ ^(1|true|yes|on)$ ]] && echo --start-still)
+.venv/bin/python tools/eval_mission.py "${recs[@]}" --json "$mj" --dyn-cell "${SAR_DYN_CELL:-0}" --field-every "${SAR_FIELD_EVERY:-10}" $([[ ${SAR_GYRO_TAIL:-0} =~ ^(1|true|yes|on)$ ]] && echo --gyro-tail) $([[ ${SAR_START_STILL:-0} =~ ^(1|true|yes|on)$ ]] && echo --start-still)
 .venv/bin/python tools/unity_batch_table.py "$dir" "$mj" | tee "$dir/table.md"

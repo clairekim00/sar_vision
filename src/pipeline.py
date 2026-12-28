@@ -90,7 +90,7 @@ class Pipeline:
         self.autonomy = None
         if self.is_unity and self.settings.autonomy:
             from .autonomy.node import AutonomyNode
-            self.autonomy = AutonomyNode(self.source, cell=self.settings.map_cell, ekf=self.settings.ekf, dyn_cell=self.settings.dyn_cell, gyro_tail=self.settings.gyro_tail,
+            self.autonomy = AutonomyNode(self.source, cell=self.settings.map_cell, ekf=self.settings.ekf, dyn_cell=self.settings.dyn_cell, field_every=self.settings.field_every, gyro_tail=self.settings.gyro_tail,
                                          start_still=self.settings.start_still,
                                          record=self.settings.record_sensors,
                                          drive=self.settings.drive, local=self.settings.local_planner,

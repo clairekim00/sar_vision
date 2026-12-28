@@ -52,7 +52,8 @@ class ScanMatcher:
                  search_xy: float = 0.4, search_th: float = np.radians(4.0), odom_weight: float = 0.02,
                  min_score: float = 0.25, min_gain: float = 0.01,
                  degen_delta: float = 0.0, degen_spread: float = 0.08,
-                 rot_limit: float = 0.0, rot_quiet: float = 1.0, dyn_cell: float = 0.0):
+                 rot_limit: float = 0.0, rot_quiet: float = 1.0, dyn_cell: float = 0.0,
+                 field_every: int = 10):
         self.origin = np.asarray(origin, float)
         self.res = res
         self.w = int(np.ceil(size_m[0] / res))
@@ -76,6 +77,7 @@ class ScanMatcher:
         self._field_org = np.zeros(2, int)                        # 잘라 낸 field의 (col, row) 시작
         self._field_center = np.zeros(2)
         self._field_age = 0
+        self.field_every = field_every      # 스캔 몇 번마다 field를 다시 만들지. 크면 새로 보인 벽이 늦게 들어와 둥근 벽을 돌 때 스캔이 옛 벽 위로 미끄러짐
         self.n_points = 0
         self.last: MatchInfo | None = None
         self.stats = {"matched": 0, "skipped": 0}
@@ -173,7 +175,7 @@ class ScanMatcher:
             pts = pts[~self._moving(pts, self.pose)]      # 큰 차가 시야를 덮어 20개도 안 남으면 아래에서 정합을 건너뛰고 예측을 믿음
 
         if self.n_points >= self.min_points and len(pts) >= 20:
-            if (self._field is None or self._field_age >= 10 or
+            if (self._field is None or self._field_age >= self.field_every or
                     np.hypot(*(self.pose[:2] - self._field_center)) > self.window * 0.25):
                 self._build_field(self.pose[:2])
             pred = self.pose

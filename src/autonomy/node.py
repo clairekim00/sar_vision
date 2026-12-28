@@ -27,7 +27,7 @@ log = logging.getLogger("sar_vision.autonomy")
 class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
-                 mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, gyro_tail: bool = False,
+                 mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, field_every: int = 10, gyro_tail: bool = False,
                  start_still: bool = False):
         self.drive = drive
         self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
@@ -35,7 +35,7 @@ class AutonomyNode:
         self.ekf = ekf
         self.gyro_tail = gyro_tail
         self.start_still = start_still
-        self.matcher_kwargs = {"dyn_cell": dyn_cell}         # 0 = 끔 (slam.py)
+        self.matcher_kwargs = {"dyn_cell": dyn_cell, "field_every": field_every}         # 0 = 끔 (slam.py)
         self.local = local
         self.survivor_check = survivor_check
         self.explorer: Explorer | None = None

@@ -76,6 +76,7 @@ class Settings:
     gyro_tail: bool = False             # EKF 예측에서 스캔 직전 빠진 자이로 조각(0~50 ms)을 마지막 값으로 채우기 (ekf일 때, 녹화 비교는 worklog 12-24)
     start_still: bool = False           # 로봇이 도는 중(10°/s 초과)이면 멈춰 세운 뒤 지도를 시작 (Unity 패킷에 IMU가 있을 때, 녹화 비교는 worklog 12-28)
     dyn_cell: float = 0.0               # 움직이는 점을 스캔 정합에서 빼기: 빈 칸 격자 크기 m (0 = 끔, 켤 때 0.25). 녹화·sim2d 비교는 worklog 12-24
+    field_every: int = 10               # 스캔 정합 점수판(likelihood field)을 스캔 몇 번마다 다시 만들지 (1 = 매 스캔). 녹화 비교는 worklog 12-28
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
     rth: bool = False                   # 출발점 복귀: 생존자 모두 확정 / 시간 한도 / 탐색 끝이면 출발점으로 돌아와 정지 (drive일 때, 2026-12-07~)
     mission_time: float = 0.0           # 임무 시간 한도 (초, 0 = 없음). 남은 시간이 복귀 예상 시간보다 작아지면 복귀
