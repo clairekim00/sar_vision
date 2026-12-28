@@ -18,7 +18,7 @@
       (2026-12-06 Unity: 놓친 2명 중 1명이 지나가며 관측 28번만 쌓여 확정 40번에 못 미침)
     - 깊이 카메라(depth.py)가 있으면 낮은 장애물 칸(low_pts)을 부딪힌 곳(bumps)처럼 플래너·DWA에 장애물로 준다 (부딪히기 전에 피함)
     - 출발점 복귀 (rth=True): 아래 셋 중 하나가 되면 경계 탐색을 멈추고 출발점(첫 스캔 정합 위치)으로 돌아옴 → 도착하면 정지 (mode "home").
-        all_found: 확정한 생존자 수 ≥ expected_survivors (임무 정보로 받은 신고 인원 — 정답 위치는 안 씀)
+        all_found: 확정한 생존자 수 ≥ expected_survivors (임무 정보로 받은 신고 인원 — 정답 위치는 안 씀). verify면 판정을 통과한 자리만 셈
         time: 경과 시간 + 복귀 예상 시간(경로 길이 / rth_speed × rth_margin + rth_buffer) ≥ mission_time
         explored: 경계 탐색이 끝남 (done / blocked)
       복귀 중 막힘·끼임 처리는 탐색과 같고, 블랙리스트 대신 경로만 다시 계획 (부딪힌 곳은 장애물로 남음).
@@ -101,6 +101,7 @@ class Explorer:
         self.survivors = None                    # SurvivorMap (verify에 필요, node·sim2d가 넣어 줌)
         self.check: dict | None = None           # 진행 중인 확인: xy, t0, phase("go"/"look"), t_look
         self._checked: list[np.ndarray] = []     # 확인을 끝낸 위치 (결과와 무관하게 다시 안 감)
+        self._verified: list[np.ndarray] = []    # 판정을 통과한 위치 (verify일 때 '모두 확정' 인원은 여기만 셈)
         self._rejected: list[np.ndarray] = []    # 판정에 떨어진 위치 (같은 자리 재확인 횟수 세기)
         self.recheck_max = 1                     # 같은 자리(3 m) 판정 탈락 뒤 재확인 횟수 상한 (12-23 Unity 2회차: 같은 자리 3번, 200초 뒤 확인 187초)
         self._t_check_plan = -1e9
@@ -258,6 +259,7 @@ class Explorer:
                 rate = self.survivors.hits_since(xy, c["t_look"]) / max(now - c["t_look"], 1e-6)
                 if rate >= self.verify_rate:
                     n = self.survivors.clear(xy, now)
+                    self._verified.append(xy.copy())
                     self._end_check(now, True, f"바라보는 동안 초당 {rate:.1f}번 잡힘" + (f" (재확인 통과, 군집 {n}개)" if n else ""))
                 else:
                     n = self.survivors.reject(xy)
@@ -295,9 +297,10 @@ class Explorer:
         return len(reps)
 
     def _rth_trigger(self, grid, pose, now, confirmed) -> str | None:
-        if confirmed is not None and len(confirmed) and self.check is not None and self.verify:
-            # 판정 중인 자리의 확정은 판정 뒤에 셈 (2026-12-22 s8: 확인하러 가는 중 40번 채워 확정 → 그 확정으로 복귀, 확인 취소, 거짓)
-            confirmed = confirmed[np.hypot(*(np.asarray(confirmed, float) - self.check["xy"]).T) >= 4.0]
+        if self.verify and confirmed is not None:
+            # 바라보고 판정을 통과한 자리만 셈: 관측 40번은 구조대가 사람을 옮기는 장면에서도 2~3초면 참 (2026-12-28 Unity: 거짓 확정 11개 중 8개가 확인 없이 확정)
+            conf = np.asarray(confirmed, float).reshape(-1, 2)
+            confirmed = np.array([v for v in self._verified if len(conf) and np.hypot(*(conf - v).T).min() <= self.rth_merge_r]).reshape(-1, 2)
         if self.expected_survivors is not None and confirmed is not None and self._count_people(confirmed) >= self.expected_survivors:
             return "all_found"
         if self.mission_time is not None:

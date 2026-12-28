@@ -154,7 +154,7 @@ stateDiagram-v2
 
 | 전환 조건 | 판단 | 입력 |
 |---|---|---|
-| `all_found` | 확정한 생존자 수 ≥ 신고 인원 | `SAR_EXPECTED_SURVIVORS` (임무 정보. 정답 위치는 안 씀) |
+| `all_found` | 확정한 생존자 수 ≥ 신고 인원 (`SAR_SURVIVOR_CHECK=verify`면 바라보고 판정을 통과한 자리만 셈) | `SAR_EXPECTED_SURVIVORS` (임무 정보. 정답 위치는 안 씀) |
 | `time` | 경과 시간 + 복귀 예상 시간 ≥ 임무 시간 한도. 복귀 예상 = 출발점까지 Dijkstra 경로 길이 ÷ 지금까지 평균 속도 × 1.3 + 20초 (5초마다 다시 잼) | `SAR_MISSION_TIME` |
 | `explored` | 경계 탐색이 끝남 (done / blocked) | |
 
