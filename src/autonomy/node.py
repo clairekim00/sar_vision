@@ -28,7 +28,7 @@ class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
                  mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, field_every: int = 10, gyro_tail: bool = False,
-                 start_still: bool = False):
+                 start_still: bool = False, triangulate: bool = False):
         self.drive = drive
         self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
         self.park_xy = [float(v) for v in park_xy.split(",")] if park_xy.strip() else None
@@ -36,6 +36,7 @@ class AutonomyNode:
         self.gyro_tail = gyro_tail
         self.start_still = start_still
         self.matcher_kwargs = {"dyn_cell": dyn_cell, "field_every": field_every}         # 0 = 끔 (slam.py)
+        self.locator_kwargs = {"triangulate": triangulate}      # 지평선 위 박스의 방향 교차 (localize.py)
         self.local = local
         self.survivor_check = survivor_check
         self.explorer: Explorer | None = None
@@ -44,7 +45,7 @@ class AutonomyNode:
         self.cell = cell
         self.record = record
         self.png_every, self.report_every = png_every, report_every
-        self.session = MappingSession(cell, ekf=ekf, matcher_kwargs=self.matcher_kwargs, gyro_tail=self.gyro_tail, start_still=self.start_still)
+        self.session = MappingSession(cell, ekf=ekf, matcher_kwargs=self.matcher_kwargs, locator_kwargs=self.locator_kwargs, gyro_tail=self.gyro_tail, start_still=self.start_still)
         self.recorder: Recorder | None = None
         self._dets_in: deque[Dets] = deque(maxlen=200)      # 탐지 스레드(파이프라인)가 넣고 노드 스레드가 꺼냄
         self._stop = threading.Event()
@@ -86,7 +87,7 @@ class AutonomyNode:
         """Unity가 새로 접속(= 새 Play)하면 지도와 녹화를 새로 시작."""
         self._finish()
         self.home_at = None
-        self.session = MappingSession(self.cell, ekf=self.ekf, matcher_kwargs=self.matcher_kwargs, gyro_tail=self.gyro_tail, start_still=self.start_still)
+        self.session = MappingSession(self.cell, ekf=self.ekf, matcher_kwargs=self.matcher_kwargs, locator_kwargs=self.locator_kwargs, gyro_tail=self.gyro_tail, start_still=self.start_still)
         if self.start_still:
             log.info("로봇이 도는 동안은 지도 시작을 미룸")
         if self.gyro_tail:

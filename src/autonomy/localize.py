@@ -82,16 +82,71 @@ class Cluster:
     strict: bool = False        # 확인했는데 사람으로 판정 못 한 자리: 관측만으로는 확정 안 함, 재확인 통과해야 확정 (SurvivorMap.reject·clear)
     rejects: int = 0            # 이 군집이 판정에 떨어진 횟수 (재확인 기준이 매번 두 배)
     cleared_t: float | None = None   # 재확인 통과 시각 (확정 시각)
+    tri: bool = False           # 방향 교차로 찾고 판정을 통과한 자리: 바닥 관측 수와 관계없이 확정 (SurvivorMap.clear)
 
 
 class SurvivorMap:
     """지도 좌표 관측을 같은 사람끼리 모은다 (가까운 군집에 합치고, 가중 평균 위치)."""
 
-    def __init__(self, merge_radius: float = 2.5, reject_radius: float = 3.0):
+    def __init__(self, merge_radius: float = 2.5, reject_radius: float = 3.0, triangulate: bool = False):
         self.radius = merge_radius
         self.clusters: list[Cluster] = []
         self.rejected: list[np.ndarray] = []     # 다가가 확인했지만 사람이 아니었던 자리 (explore.py 확인 동작)
         self.reject_radius = reject_radius
+        # 방향 교차: 하체가 가려 바닥에 투영 못 하는 박스(지평선 위)도 방향은 맞음 → 여러 자리에서 본 방향이 만나는 곳을 의심 위치로 (2026-12-28, 00_Sitting)
+        self.triangulate = triangulate
+        self.rays: list[tuple[float, float, float, float, float]] = []   # (t, x, y, 방향 rad, 신뢰도) 추정 위치 기준
+        self._ray_n: dict[tuple[int, int, int], int] = {}     # (1 m 자리, 3° 방향)마다 본 횟수
+        self._votes: list[tuple[float, float, float]] = []    # 3번 넘게 본 (x, y, 방향) — 자리·방향마다 한 표
+        self._t_tri, self._tri_n = -math.inf, 0
+        self.crossings: list[np.ndarray] = []                 # 찾은 교차 위치 (한 번 찾으면 유지)
+
+    # ── 방향 교차 ──
+    def add_ray(self, x: float, y: float, ang: float, conf: float, t: float) -> None:
+        self.rays.append((t, x, y, ang, conf))
+        key = (round(x), round(y), round(math.degrees(wrap(ang)) / 3))
+        self._ray_n[key] = self._ray_n.get(key, 0) + 1
+        if self._ray_n[key] == 3:                             # 한두 번 잡힌 방향은 오탐이 많아 안 씀
+            self._votes.append((x, y, ang))
+        if len(self._votes) > self._tri_n and t - self._t_tri >= 2.0:
+            self._t_tri, self._tri_n = t, len(self._votes)
+            for p in self._cross():
+                if all(np.hypot(*(p - q)) > self.reject_radius for q in self.crossings):
+                    self.crossings.append(p)
+                    log.info("방향 교차로 의심 위치: (%.1f, %.1f)", *p)
+
+    def _cross(self, min_deg: float = 20.0, min_views: int = 3, cell: float = 0.5, width: float = 0.6, max_range: float = 25.0) -> list[np.ndarray]:
+        """서로 min_deg 넘게 벌어진 방향이 min_views 자리 이상에서 만나는 칸들. 값은 2026-12-28 녹화 9개로 정하고 안 쓴 녹화 9개로 확인 (9/9, 거짓 0)."""
+        q = np.array(self._votes)
+        if len(q) < min_views:
+            return []
+        P, A = q[:, :2], q[:, 2]
+        lo, hi = np.floor(P.min(0) - max_range), np.ceil(P.max(0) + max_range)
+        X, Y = np.meshgrid(np.arange(lo[0], hi[0], cell, dtype=np.float32) + cell / 2, np.arange(lo[1], hi[1], cell, dtype=np.float32) + cell / 2)
+        hit = np.zeros((len(q), X.size), bool)
+        for i, (x, y, a) in enumerate(q):
+            dx, dy, c, s = X.ravel() - np.float32(x), Y.ravel() - np.float32(y), math.cos(a), math.sin(a)
+            along = dx * c + dy * s
+            hit[i] = (along > self.reject_radius) & (along < max_range) & (np.abs(dy * c - dx * s) < width)
+        n = hit.sum(0, dtype=np.int32)
+        out: list[np.ndarray] = []
+        while len(out) < 12:
+            for j in np.argsort(-n)[:200]:                    # 표가 많은 칸부터
+                if n[j] < min_views:
+                    return out
+                k = hit[:, j]
+                d = np.degrees(np.abs((A[k][:, None] - A[k][None] + np.pi) % (2 * np.pi) - np.pi))
+                if np.minimum(d, 180 - d).max() >= min_deg and len(np.unique(np.round(P[k]), axis=0)) >= min_views:
+                    out.append(np.array([X.ravel()[j], Y.ravel()[j]], float))
+                    n -= hit[k].sum(0, dtype=np.int32)        # 쓴 방향은 빼고 다음 봉우리
+                    hit[k] = False
+                    break
+            else:
+                return out
+        return out
+
+    def _crossing_near(self, xy: np.ndarray) -> np.ndarray | None:
+        return next((p for p in self.crossings if np.hypot(*(p - xy)) <= self.reject_radius), None)
 
     def reject(self, xy: np.ndarray) -> int:
         """확인했는데 바라보는 동안 거의 안 잡힌 자리: 지우지 않고 확정 기준을 두 배로 올림 (확정됐으면 기준을 채울 때까지 취소).
@@ -117,6 +172,11 @@ class SurvivorMap:
             if c.strict and (c.x - xy[0]) ** 2 + (c.y - xy[1]) ** 2 <= r2:
                 c.strict, c.cleared_t = False, t
                 n += 1
+        p = self._crossing_near(xy)
+        if p is not None and not any(np.hypot(c.x - p[0], c.y - p[1]) <= self.reject_radius for c in self.confirmed()):
+            # 바닥 관측이 없는 자리라 군집을 만들어 확정. 무게를 크게 둬 나중에 섞이는 멀리서 본 바닥 관측에 안 끌려가게 함
+            self.clusters.append(Cluster(float(p[0]), float(p[1]), n=1, w=1.0, conf_max=1.0, first_t=t, last_t=t, xs=[float(p[0])], ys=[float(p[1])],
+                                         confs=[1.0], rngs=[2.0], ts=[t], fids=[-1], tri=True))
         return n
 
     def hits_since(self, xy: np.ndarray, t0: float, r: float = 3.0) -> int:
@@ -128,6 +188,11 @@ class SurvivorMap:
             for x, y, t in zip(c.xs, c.ys, c.ts):
                 if t >= t0 and (x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= r * r:
                     n += 1
+        if self._crossing_near(xy) is not None:               # 방향 교차로 찾은 자리는 바닥 투영이 안 되므로 그쪽(5° 안)을 향한 박스도 셈
+            for t, x, y, a, _ in reversed(self.rays):
+                if t < t0:
+                    break
+                n += abs(wrap(math.atan2(xy[1] - y, xy[0] - x) - a)) <= math.radians(5)
         return n
 
     def add(self, x: float, y: float, conf: float, rng: float, t: float, fid: int = -1) -> None:
@@ -157,7 +222,7 @@ class SurvivorMap:
     @staticmethod
     def need(c: Cluster, min_n: int) -> float:
         # 2026-12-21 s8: 판정에 떨어진(2.4번) 잔해가 지나가며 관측 두 배(80번)를 채워 거짓 확정 → strict는 관측 수로 확정 안 함
-        return math.inf if c.strict else min_n
+        return math.inf if c.strict else 1 if c.tri else min_n
 
     @staticmethod
     def recheck_n(c: Cluster, min_n: int) -> int:
@@ -181,6 +246,9 @@ class SurvivorMap:
             if ok:
                 if not len(conf) or np.hypot(*(conf - [c.x, c.y]).T).min() > sep:
                     sus.append([c.x, c.y])
+        for p in self.crossings:                 # 판정에 떨어진 자리는 다시 안 봄
+            if all(np.hypot(*(p - q)) > self.reject_radius for q in self.rejected) and (not len(conf) or np.hypot(*(conf - p).T).min() > sep):
+                sus.append(p)
         return np.array(sus).reshape(-1, 2), conf
 
     def found_events(self, min_n: int = 40) -> list[tuple[float, float, float]]:
@@ -202,13 +270,13 @@ class Locator:
 
     def __init__(self, min_conf: float = 0.35, max_range: float = 25.0, ground_offset: float = 0.0, anchor: str = "bottom",
                  border_margin: float = 0.0, min_range: float = 3.0, lidar_fallback: bool = False,
-                 lidar_min_conf: float = 0.0, lidar_min_aspect: float = 0.0):
+                 lidar_min_conf: float = 0.0, lidar_min_aspect: float = 0.0, triangulate: bool = False):
         self.min_conf, self.max_range, self.ground_offset, self.anchor = min_conf, max_range, ground_offset, anchor
         self.border_margin = border_margin     # 박스 아래가 화면 아래 끝에서 이 픽셀 안이면 버림 (가까워서 발이 잘린 박스는 지면 투영이 틀림)
         self.lidar_fallback = lidar_fallback   # 지면 투영이 안 되는 박스(지평선 위)는 박스 방향의 라이다 거리로 위치를 구함 (앉은 사람·높은 곳)
         self.lidar_min_conf, self.lidar_min_aspect = lidar_min_conf, lidar_min_aspect   # 라이다 보완은 이 신뢰도·세로/가로 비 이상인 박스에만
         self.min_range = min_range             # 이보다 가까운 관측은 버림 (m): 로봇이 3 m 안으로 지나가면 박스가 잘려 지면 투영이 틀어짐 (거짓 군집의 주원인)
-        self.map = SurvivorMap()
+        self.map = SurvivorMap(triangulate=triangulate)
         self.metas: dict[int, FrameMeta] = {}
         self._meta_order: deque[int] = deque()
         self.dets: dict[int, Dets] = {}
@@ -276,6 +344,9 @@ class Locator:
                 lg = self._lidar_point(meta, (x1 + x2) / 2, py) if ok else None
                 if lg is None:
                     self.stats["skipped_horizon"] += 1
+                    if self.map.triangulate:
+                        r = ray_robot(meta, (x1 + x2) / 2, (y1 + y2) / 2)
+                        self.map.add_ray(float(pose[0]), float(pose[1]), wrap(float(pose[2]) + math.atan2(r[1], r[0])), float(conf), t)
                     continue
                 g = lg
                 self.stats["lidar_used"] += 1
