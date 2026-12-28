@@ -39,10 +39,10 @@ def load_gt_grid(path: Path) -> GtGrid | None:
     return None
 
 
-def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True, dyn_cell: float = 0.0, gyro_tail: bool = False) -> tuple[MappingSession, float, float, np.ndarray]:
+def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True, dyn_cell: float = 0.0, gyro_tail: bool = False, start_still: bool = False) -> tuple[MappingSession, float, float, np.ndarray]:
     # ekf: 녹화에 IMU가 있으면 실주행처럼 EKF 예측을 스캔 정합에 씀 (IMU 없는 녹화에선 효과 없음).
     # 슬립 켠 녹화를 EKF 없이 재생하면 정합이 지도 밖으로 벗어나 멈춤 (2026-12-08 run_20261207_235022)
-    s = MappingSession(0.5, ekf=ekf, matcher_kwargs={"dyn_cell": dyn_cell}, gyro_tail=gyro_tail)
+    s = MappingSession(0.5, ekf=ekf, matcher_kwargs={"dyn_cell": dyn_cell}, gyro_tail=gyro_tail, start_still=start_still)
     err = []                                 # (시각, 스캔 정합 위치 오차 m) — 스캔마다
     t0 = t1 = None
     for it in read_recording(path):
@@ -60,6 +60,8 @@ def replay(path: Path, gt_grid: GtGrid | None = None, ekf: bool = True, dyn_cell
             s.on_scan(it)
             t0 = it.t if t0 is None else t0
             t1 = it.t
+            if not s.scans:
+                continue                     # start_still: 아직 지도 시작 전
             err.append((it.t - t0, float(np.hypot(*(s.pose["slam"][:2] - it.gt[:2])))))
     return s, t0 or 0.0, t1 or 0.0, np.array(err).reshape(-1, 2)
 
@@ -76,8 +78,8 @@ def first_time(timeline: list, level: float, t0: float) -> float | None:
     return None
 
 
-def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: float = 600.0, home_after: float = 300.0, dyn_cell: float = 0.0, gyro_tail: bool = False) -> dict | None:
-    s, t0, t1, err = replay(path, gt_grid, dyn_cell=dyn_cell, gyro_tail=gyro_tail)
+def evaluate(path: Path, min_n: int, gt_grid: GtGrid | None = None, horizon: float = 600.0, home_after: float = 300.0, dyn_cell: float = 0.0, gyro_tail: bool = False, start_still: bool = False) -> dict | None:
+    s, t0, t1, err = replay(path, gt_grid, dyn_cell=dyn_cell, gyro_tail=gyro_tail, start_still=start_still)
     r = s.locator.evaluate(min_n)
     if r is None:
         return None
@@ -140,11 +142,12 @@ def main() -> None:
     ap.add_argument("--gt-grid-from", type=Path, help="정답 격자가 없는 녹화용: 같은 장면의 이 녹화에서 정답 격자를 가져옴 (탐색률 계산에만 씀)")
     ap.add_argument("--dyn-cell", type=float, default=0.0, help="움직이는 점 빼기 (실주행의 SAR_DYN_CELL과 같은 값으로 재생해야 실주행과 맞음)")
     ap.add_argument("--gyro-tail", action="store_true", help="빠진 자이로 조각 채우기 (실주행의 SAR_GYRO_TAIL과 같게)")
+    ap.add_argument("--start-still", action="store_true", help="도는 중이면 지도 시작을 미룸 (실주행의 SAR_START_STILL과 같게)")
     args = ap.parse_args()
     gt = load_gt_grid(args.gt_grid_from) if args.gt_grid_from else None
     out = []
     for f in args.files:
-        r = evaluate(f, args.min_n, gt, args.horizon, dyn_cell=args.dyn_cell, gyro_tail=args.gyro_tail)
+        r = evaluate(f, args.min_n, gt, args.horizon, dyn_cell=args.dyn_cell, gyro_tail=args.gyro_tail, start_still=args.start_still)
         if r is None:
             print(f"{f.name}: 정답 조난자 위치(gt_people)가 없는 녹화라 건너뜀")
             continue

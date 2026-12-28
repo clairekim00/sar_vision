@@ -1,0 +1,233 @@
+{
+ "152957 gyro_tail": {
+  "file": "run_20261224_152957.sarlog",
+  "duration": 573.0,
+  "people": 8,
+  "found": 5,
+  "false": 1,
+  "false_t": [
+   214.8
+  ],
+  "found_t": {
+   "Person_00_Sitting": null,
+   "Person_01_LyingFront_Buried": 90.6,
+   "Person_02_LyingBack_Indoor": 35.4,
+   "Person_03_LyingFront_Indoor": null,
+   "Person_04_Waving": 216.3,
+   "Person_05_Curled": 343.6,
+   "Person_06_LyingBack": null,
+   "Person_07_LyingFront": 13.3
+  },
+  "horizon": 600.0,
+  "found_by_horizon": 5,
+  "mean_find_time": null,
+  "last_find": 343.6,
+  "coverage_95": 351.8090043067932,
+  "coverage_end": 0.997,
+  "curve": [
+   {
+    "t": 60,
+    "found": 2,
+    "coverage": 0.26
+   },
+   {
+    "t": 120,
+    "found": 3,
+    "coverage": 0.399
+   },
+   {
+    "t": 180,
+    "found": 3,
+    "coverage": 0.524
+   },
+   {
+    "t": 300,
+    "found": 4,
+    "coverage": 0.827
+   },
+   {
+    "t": 450,
+    "found": 5,
+    "coverage": 0.997
+   }
+  ],
+  "home_gt_min": 0.1,
+  "home_gt_min_t": 551.2,
+  "slam_err_mean": 2.709,
+  "slam_err_max": 5.14,
+  "slam_3m_t": 137.0
+ },
+ "152957 gyro_tail + start_still": {
+  "file": "run_20261224_152957.sarlog",
+  "duration": 573.0,
+  "people": 8,
+  "found": 6,
+  "false": 0,
+  "false_t": [],
+  "found_t": {
+   "Person_00_Sitting": null,
+   "Person_01_LyingFront_Buried": 90.6,
+   "Person_02_LyingBack_Indoor": 35.4,
+   "Person_03_LyingFront_Indoor": null,
+   "Person_04_Waving": 214.8,
+   "Person_05_Curled": 343.6,
+   "Person_06_LyingBack": 216.3,
+   "Person_07_LyingFront": 17.7
+  },
+  "horizon": 600.0,
+  "found_by_horizon": 6,
+  "mean_find_time": null,
+  "last_find": 343.6,
+  "coverage_95": 363.8023819923401,
+  "coverage_end": 0.997,
+  "curve": [
+   {
+    "t": 60,
+    "found": 2,
+    "coverage": 0.26
+   },
+   {
+    "t": 120,
+    "found": 3,
+    "coverage": 0.402
+   },
+   {
+    "t": 180,
+    "found": 3,
+    "coverage": 0.53
+   },
+   {
+    "t": 300,
+    "found": 5,
+    "coverage": 0.825
+   },
+   {
+    "t": 450,
+    "found": 6,
+    "coverage": 0.996
+   }
+  ],
+  "home_gt_min": 0.1,
+  "home_gt_min_t": 551.2,
+  "slam_err_mean": 0.223,
+  "slam_err_max": 2.27,
+  "slam_3m_t": null
+ },
+ "133609 gyro_tail": {
+  "file": "run_20261224_133609.sarlog",
+  "duration": 586.2,
+  "people": 8,
+  "found": 6,
+  "false": 1,
+  "false_t": [
+   486.9
+  ],
+  "found_t": {
+   "Person_00_Sitting": null,
+   "Person_01_LyingFront_Buried": 73.8,
+   "Person_02_LyingBack_Indoor": 39.0,
+   "Person_03_LyingFront_Indoor": 420.3,
+   "Person_04_Waving": 203.2,
+   "Person_05_Curled": 267.8,
+   "Person_06_LyingBack": 204.7,
+   "Person_07_LyingFront": null
+  },
+  "horizon": 600.0,
+  "found_by_horizon": 6,
+  "mean_find_time": null,
+  "last_find": 420.3,
+  "coverage_95": 291.7199405133724,
+  "coverage_end": 0.999,
+  "curve": [
+   {
+    "t": 60,
+    "found": 1,
+    "coverage": 0.239
+   },
+   {
+    "t": 120,
+    "found": 2,
+    "coverage": 0.409
+   },
+   {
+    "t": 180,
+    "found": 2,
+    "coverage": 0.6
+   },
+   {
+    "t": 300,
+    "found": 5,
+    "coverage": 0.963
+   },
+   {
+    "t": 450,
+    "found": 6,
+    "coverage": 0.998
+   }
+  ],
+  "home_gt_min": 0.36,
+  "home_gt_min_t": 565.4,
+  "slam_err_mean": 1.095,
+  "slam_err_max": 2.61,
+  "slam_3m_t": null
+ },
+ "133609 gyro_tail + start_still": {
+  "file": "run_20261224_133609.sarlog",
+  "duration": 586.2,
+  "people": 8,
+  "found": 5,
+  "false": 2,
+  "false_t": [
+   267.8,
+   486.9
+  ],
+  "found_t": {
+   "Person_00_Sitting": null,
+   "Person_01_LyingFront_Buried": 73.8,
+   "Person_02_LyingBack_Indoor": 39.0,
+   "Person_03_LyingFront_Indoor": 420.3,
+   "Person_04_Waving": 203.2,
+   "Person_05_Curled": null,
+   "Person_06_LyingBack": 204.7,
+   "Person_07_LyingFront": null
+  },
+  "horizon": 600.0,
+  "found_by_horizon": 5,
+  "mean_find_time": null,
+  "last_find": 420.3,
+  "coverage_95": 288.43652376532555,
+  "coverage_end": 0.998,
+  "curve": [
+   {
+    "t": 60,
+    "found": 1,
+    "coverage": 0.249
+   },
+   {
+    "t": 120,
+    "found": 2,
+    "coverage": 0.428
+   },
+   {
+    "t": 180,
+    "found": 2,
+    "coverage": 0.625
+   },
+   {
+    "t": 300,
+    "found": 4,
+    "coverage": 0.971
+   },
+   {
+    "t": 450,
+    "found": 5,
+    "coverage": 0.997
+   }
+  ],
+  "home_gt_min": 0.36,
+  "home_gt_min_t": 565.4,
+  "slam_err_mean": 1.627,
+  "slam_err_max": 3.59,
+  "slam_3m_t": 286.8
+ }
+}

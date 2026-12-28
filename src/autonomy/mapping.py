@@ -27,6 +27,7 @@ from .slam import ScanMatcher, compose, relative
 log = logging.getLogger("sar_vision.autonomy")
 
 DEFAULT_AREA = ((-105.0, -105.0), (105.0, 105.0))
+STILL_GYRO = np.radians(10.0)      # rad/s, start_still: 첫 스캔 구간의 자이로가 모두 이보다 느려야 지도를 시작
 LABELS = {"gt": "ground truth", "odom": "odometry", "slam": "scan matching"}
 
 
@@ -34,7 +35,8 @@ class MappingSession:
     POSES = ("gt", "odom", "slam")
 
     def __init__(self, cell: float = 0.5, slam: bool = True, loop: bool = True, loop_params=None, matcher_kwargs: dict | None = None,
-                 locator_kwargs: dict | None = None, ekf: bool = False, ekf_params: EkfParams | None = None, gyro_tail: bool = False):
+                 locator_kwargs: dict | None = None, ekf: bool = False, ekf_params: EkfParams | None = None, gyro_tail: bool = False,
+                 start_still: bool = False):
         self.cell = cell
         # EKF (ekf.py): 엔코더 + 자이로로 예측한 위치를 스캔 정합의 시작 위치로, 정합 결과로 보정. IMU 샘플이 와야 동작
         self.use_ekf = ekf and slam
@@ -43,6 +45,7 @@ class MappingSession:
         self.fused: FusedOdom | None = None                    # 엔코더 + 자이로 적분만 (기준선, 평가용)
         self._imu_t: float | None = None
         self.gyro_tail = gyro_tail                             # True: 스캔 직전 빠진 자이로 조각을 마지막 값으로 채움 (Unity 패킷)
+        self.start_still = start_still                         # True: 돌고 있으면 첫 스캔을 미룸 (정합 없는 처음 약 1초의 자이로 오차로 지도 전체가 돌아감, IMU가 있을 때만)
         self._tail = (0.0, 0.0)                                # 지난 스캔에서 미리 채운 (자이로, 시간)
         self.use_loop = loop and slam
         self.loop_params = loop_params
@@ -113,6 +116,8 @@ class MappingSession:
         """imu: 지난 스캔 뒤의 IMU 샘플 [(t, gyro_z, acc_x)] — 주면 EKF·FusedOdom이 동작."""
         if imu is None and s.imu is not None:      # Unity 패킷에 실린 IMU (2026-12-07~)
             imu = [tuple(r) for r in s.imu]
+        if self.start_still and self.origin is None and imu and max(abs(r[1]) for r in imu) > STILL_GYRO:
+            return                                 # 아직 시작 안 함 (scans == 0, pose 없음)
         if not self.maps:
             (x0, y0), (x1, y1) = DEFAULT_AREA
             self._make_maps((x0, y0), (x1 - x0, y1 - y0))

@@ -100,6 +100,7 @@ python -m src.config   # 현재 설정 확인
 | `SAR_CAPTURE_COOLDOWN_SEC` | `3.0` | 스냅샷 저장 최소 간격(초) |
 | `SAR_SAVE_CAPTURES` | `true` | 스냅샷 저장 여부 |
 | `SAR_GYRO_TAIL` | `false` | 스캔 직전 빠진 자이로 조각을 채워 EKF 예측에 씀 (`SAR_EKF=1`일 때, 자율주행) |
+| `SAR_START_STILL` | `false` | 로봇이 도는 중이면 멈춰 세운 뒤 지도를 시작 (자율주행) |
 | `SAR_DYN_CELL` | `0` | 움직이는 점을 스캔 정합에서 빼기 (0 = 끔, 켤 때 `0.25`, 자율주행) |
 | `SAR_LOG_LEVEL` | `INFO` | 로그 레벨 |
 
