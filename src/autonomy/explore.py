@@ -110,7 +110,7 @@ class Explorer:
         self.expected_survivors: int | None = None   # 신고된 요구조자 수 (임무 정보). None = 인원 조건 없음
         self.rth_speed = 0.4                     # 복귀 시간 추정용 평균 속도 (m/s) — 처음 30초만. 그 뒤로는 지금까지 실제 평균 속도 (회전·회피 포함)
         self.home_done_r = 2.5                   # 출발점 근처 경로 끝(plan_to가 고른 주행 가능 칸)에 도착했으면 이 거리 안이면 도착으로 봄
-        self.rth_noplan_sec, self.rth_bump_clears = 10.0, 3   # 복귀 경로 없음이 이만큼 이어지면 복귀 중 부딪힘 점을 지움, 최대 횟수
+        self.rth_noplan_sec, self.rth_bump_clears = 10.0, 3   # 복귀 경로 없음이 이만큼 이어지면 부딪힘 점을 지움 (복귀 중 것 먼저, 외딴 칸 무시로도 안 되면 복귀 전 것까지), 최대 횟수
         self.rth_gap_jump = 8.0                  # 다시 계획한 복귀 경로가 남은 옛 경로보다 이만큼(m) 넘게 길면 옛 경로의 막힌 칸을 고정 (_close_gap)
         self.rth_speck_cells = 4                 # 그래도 경로 없음이면 이 칸 수 이하 외딴 장애물 덩어리를 무시 (planner.drop_specks). 사람 지름 0.7 m = 0.5 m 칸 최대 2×2 (12-21 s3: 340초 1칸 → 350초 2칸)
         self.rth_margin, self.rth_buffer = 1.3, 20.0
@@ -401,6 +401,17 @@ class Explorer:
                     self.stats["rth_speck_drops"] += 1
                     self._t_noplan = None
                     log.info("복귀 경로 없음 %.0f초 → %d칸 이하 외딴 장애물 칸 무시하고 다시 계획", self.rth_noplan_sec, self.rth_speck_cells)
+                elif (now - self._t_noplan > self.rth_noplan_sec and self._bump_clears < self.rth_bump_clears
+                      and self.planner.bumps):
+                    # 그래도 없으면 복귀 전 부딪힘 점도 지움 (2026-12-24 Unity: 복귀 1·11초 전 점 2개가 로봇을 2칸에 가둬 1200초 제한까지 정지)
+                    n = len(self.planner.bumps)
+                    self.planner.bumps.clear()
+                    self._rth_bump0 = 0
+                    self._bump_clears += 1
+                    self.stats["rth_bump_clears"] += 1
+                    self._t_noplan = None
+                    log.info("복귀 경로 없음 %.0f초 → 복귀 전 부딪힘 점까지 %d개 지우고 다시 계획 (%d/%d번)", self.rth_noplan_sec, n,
+                             self._bump_clears, self.rth_bump_clears)
                 self.plan = None
                 self.follower.set_path([])
                 return self._send(Command(0.0, 0.0))
