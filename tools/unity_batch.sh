@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Unity N회 자동 실주행: demo.sh(+ SAR_SURVIVOR_CHECK=verify) 띄움 → SARBridge로 Play → 출발점 도착 자동 종료 기다림 → Play 끔 → 반복.
+# Unity N회 자동 실주행: demo.sh 띄움 → SARBridge로 Play → 출발점 도착 자동 종료 기다림 → Play 끔 → 반복.
 # 끝에 녹화 N개를 eval_mission으로 묶어 reports/<날짜>_unity_batch.json.
 #   tools/unity_batch.sh [N=10] [한 회 제한 초=1200]
 #   SAR_GYRO_TAIL=0 SAR_DYN_CELL=0 SAR_START_STILL=0 tools/unity_batch.sh 9    위치 추정 보정 3개를 끄고 주행 (기본은 demo.sh처럼 켬, 끝의 재생 평가도 같은 값으로)
@@ -24,7 +24,7 @@ dir=.bg/unity_batch_$(date +%Y%m%d_%H%M%S); mkdir -p "$dir"
 recs=()
 for i in $(seq 1 "$n"); do
     last=$(ls -t logs/autonomy/run_*.sarlog 2>/dev/null | head -1)
-    SAR_SURVIVOR_CHECK=verify tools/demo.sh > "$dir/run$i.log" 2>&1 &
+    tools/demo.sh > "$dir/run$i.log" 2>&1 &
     py=$!
     for _ in $(seq 90); do ss -ltnp | grep ':5005 ' | grep -q "pid=$py," && break; kill -0 "$py" 2>/dev/null || break; sleep 1; done
     ss -ltnp | grep ':5005 ' | grep -q "pid=$py," || { echo "[$i/$n] Python이 5005를 못 열음 → 중단 (로그 $dir/run$i.log)"; kill -INT "$py" 2>/dev/null; break; }
