@@ -2,13 +2,12 @@
 # Unity N회 자동 실주행: demo.sh(+ SAR_SURVIVOR_CHECK=verify) 띄움 → SARBridge로 Play → 출발점 도착 자동 종료 기다림 → Play 끔 → 반복.
 # 끝에 녹화 N개를 eval_mission으로 묶어 reports/<날짜>_unity_batch.json.
 #   tools/unity_batch.sh [N=10] [한 회 제한 초=1200]
-#   SAR_GYRO_TAIL=1 tools/unity_batch.sh 9       빠진 자이로 조각을 채우고 주행
-#   SAR_START_STILL=1 tools/unity_batch.sh 9     도는 중이면 멈춰 세운 뒤 지도 시작
-#   SAR_DYN_CELL=0.25 tools/unity_batch.sh 9     움직이는 점을 정합에서 빼고 주행 (끝의 재생 평가도 같은 값으로)
+#   SAR_GYRO_TAIL=0 SAR_DYN_CELL=0 SAR_START_STILL=0 tools/unity_batch.sh 9    위치 추정 보정 3개를 끄고 주행 (기본은 demo.sh처럼 켬, 끝의 재생 평가도 같은 값으로)
 #   SAR_FIELD_EVERY=1 tools/unity_batch.sh 9    정합 점수판을 매 스캔 다시 만들며 주행
 # 전제: Unity 에디터에 SARCity 씬이 열려 있고 Play가 꺼져 있음. 도는 동안 다른 창을 써도 됨.
 set -u
 cd "$(dirname "$0")/.."
+export SAR_GYRO_TAIL=${SAR_GYRO_TAIL:-1} SAR_DYN_CELL=${SAR_DYN_CELL:-0.25} SAR_START_STILL=${SAR_START_STILL:-1}   # demo.sh와 같은 값: 주행과 재생 평가가 어긋나지 않게
 n=${1:-10}; limit=${2:-1200}
 bridge=${SAR_UNITY_DIR:-/mnt/c/sar_vision/sim}/SARBridge      # 에디터가 0.5초마다 cmd.txt를 읽음 (Editor/SarBridge.cs) → Unity 창이 맨 앞이 아니어도 됨
 state() { cut -d' ' -f1 "$bridge/state.txt" 2>/dev/null; }
