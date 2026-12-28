@@ -27,7 +27,7 @@ log = logging.getLogger("sar_vision.autonomy")
 class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
-                 mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, field_every: int = 10, gyro_tail: bool = False,
+                 mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, move_win: float = 0.0, field_every: int = 10, gyro_tail: bool = False,
                  start_still: bool = False, triangulate: bool = False):
         self.drive = drive
         self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
@@ -35,7 +35,7 @@ class AutonomyNode:
         self.ekf = ekf
         self.gyro_tail = gyro_tail
         self.start_still = start_still
-        self.matcher_kwargs = {"dyn_cell": dyn_cell, "field_every": field_every}         # 0 = 끔 (slam.py)
+        self.matcher_kwargs = {"dyn_cell": dyn_cell, "move_win": move_win, "field_every": field_every}         # 0 = 끔 (slam.py)
         self.locator_kwargs = {"triangulate": triangulate}      # 지평선 위 박스의 방향 교차 (localize.py)
         self.local = local
         self.survivor_check = survivor_check
@@ -94,6 +94,8 @@ class AutonomyNode:
             log.info("스캔 직전 빠진 자이로 조각을 채움 (EKF %s)", "켬" if self.ekf else "꺼짐 → 효과 없음")
         if self.matcher_kwargs["dyn_cell"] > 0:
             log.info("움직이는 점을 스캔 정합에서 뺌: 빈 칸 격자 %.2f m", self.matcher_kwargs["dyn_cell"])
+        if self.matcher_kwargs["move_win"] > 0:
+            log.info("움직이는 물체의 점을 스캔 정합에서 뺌: %.1f초 전 스캔과 비교", self.matcher_kwargs["move_win"])
         if self.drive:
             self.explorer = Explorer(self.source.send_json, local=self.local)
             self.explorer.survivors = self.session.locator.map       # 생존자 확인 판정용 (check_enabled·verify가 켜졌을 때만 씀)

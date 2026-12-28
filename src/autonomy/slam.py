@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+from collections import deque
 from dataclasses import dataclass
 
 import cv2
@@ -53,7 +54,7 @@ class ScanMatcher:
                  min_score: float = 0.25, min_gain: float = 0.01,
                  degen_delta: float = 0.0, degen_spread: float = 0.08,
                  rot_limit: float = 0.0, rot_quiet: float = 1.0, dyn_cell: float = 0.0,
-                 field_every: int = 10):
+                 field_every: int = 10, move_win: float = 0.0):
         self.origin = np.asarray(origin, float)
         self.res = res
         self.w = int(np.ceil(size_m[0] / res))
@@ -69,6 +70,10 @@ class ScanMatcher:
         self._rot_sum, self._rot_t = 0.0, -np.inf
         # > 0이면 움직이는 점(빔이 지나가 확실히 빈 칸에 새로 찍힌 점)을 정합·장애물 점 지도에서 뺌, 값 = 빈 칸 격자 크기 m (0 = 끔)
         self.free = OccupancyGrid(origin, size_m, dyn_cell) if dyn_cell > 0 else None
+        # > 0이면 움직이는 물체의 점만 정합·장애물 점 지도에서 뺌 (_moved), 값 = 몇 초 전 스캔과 비교할지 (0 = 끔). dyn_cell과 달리 서 있는 차는 남김
+        self.move_win = move_win
+        self._recent: deque = deque()       # (_track 위치, 스캔), 오래된 것부터
+        self._track = np.zeros(3)           # 스캔마다의 이동을 정합 보정까지 넣어 이은 위치 (루프 클로저의 점프는 빼고). 예측만 이으면 바퀴가 헛돌 때 벽까지 움직인 것으로 보임
         self.last_pts: np.ndarray | None = None                   # 이번 스캔에서 지도에 쌓은 끝점 (로봇 기준) — 루프 클로저가 같은 점을 씀
         self.start_pose: np.ndarray | None = None   # 지도 기준 시작 위치 (None = 첫 주행 기록 위치). 시뮬에서 세계 좌표와 맞추려고 쓰며 정합에는 쓰지 않음
         self.pose: np.ndarray | None = None
@@ -103,6 +108,28 @@ class ScanMatcher:
         near = np.max([g.logodds[y + j, x + i] for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
         return own & (near <= 0)
 
+    def _moved(self, s: Scan, pts: np.ndarray, now: np.ndarray, age: float, margin: float = 0.3, share: float = 0.25) -> np.ndarray:
+        """움직이는 물체의 끝점 (True = 뺌, now = _track의 이번 예측): age초 전 스캔의 빔이 margin m 넘게 뚫고 지나간 자리에 찍힌 점이 share 넘는 덩어리.
+        shortcut: 로봇에게서 멀어지는 물체는 못 잡음 (새 자리가 전에는 물체 뒤에 가려져 있었음), 그런 틀어짐이 보이면 덩어리 추적으로 바꾸기."""
+        out = np.zeros(len(pts), bool)
+        then, old = next((e for e in reversed(self._recent) if s.t - e[1].t >= age), (None, None))
+        if old is not None and len(pts):
+            d = relative(then, now)
+            c, si = np.cos(d[2]), np.sin(d[2])
+            q = pts @ np.array([[c, si], [-si, c]]) + d[:2]                       # 옛 스캔의 로봇 기준
+            seen = np.where(old.ranges > 0, old.ranges, old.range_max)            # 반사 없음 = 끝까지 비었음
+            seen = np.minimum(seen, np.minimum(np.roll(seen, 1), np.roll(seen, -1)))   # 옆 빔도 지나가야 함 (비스듬한 벽·모서리)
+            k = np.rint((np.arctan2(q[:, 1], q[:, 0]) - old.angle_min) / old.angle_inc).astype(int) % round(2 * np.pi / old.angle_inc)
+            new = np.hypot(q[:, 0], q[:, 1]) + margin < np.where(k < len(seen), seen[np.minimum(k, len(seen) - 1)], 0.0)
+            # 빔 순서로 이어진 점을 한 덩어리로: 간격 0.7 m, 먼 곳은 빔 간격에 맞춰 넓게
+            gap = np.maximum(0.7, 2.5 * self.beam_step * s.angle_inc * np.hypot(pts[:, 0], pts[:, 1]))
+            cut = np.hypot(*(pts - np.roll(pts, 1, axis=0)).T) > gap
+            lab = np.cumsum(cut)
+            if not cut[0]:
+                lab[lab == lab[-1]] = lab[0]                                      # 한 바퀴의 처음과 끝이 같은 덩어리
+            out = (np.bincount(lab, new) / np.maximum(np.bincount(lab), 1) > share)[lab]
+        return out
+
     # ── likelihood field ──
     def _build_field(self, center: np.ndarray) -> None:
         half = int(self.window / self.res)
@@ -110,6 +137,8 @@ class ScanMatcher:
         c0 = np.clip(c - half, 0, [self.w, self.h])
         c1 = np.clip(c + half, 0, [self.w, self.h])
         crop = self.hits[c0[1]:c1[1], c0[0]:c1[0]]
+        if crop.size == 0:                       # 추정 위치가 지도 밖으로 멀리 틀어짐: 점수 0 → 정합을 건너뛰고 예측을 믿음 (예외로 죽지 않게)
+            crop = np.zeros((1, 1), np.uint8)
         free = np.where(crop > 0, 0, 255).astype(np.uint8)
         dist = cv2.distanceTransform(free, cv2.DIST_L2, 5) * self.res          # m
         self._field = np.exp(-0.5 * (dist / self.sigma) ** 2).astype(np.float32)
@@ -161,6 +190,7 @@ class ScanMatcher:
     # ── 한 스캔 처리 ──
     def update(self, s: Scan, prior: np.ndarray | None = None) -> np.ndarray:
         """prior: 예측 위치를 밖에서 줌 (EKF). None이면 주행 기록 차이로 예측."""
+        before = self.pose
         if self.pose is None:                    # 시작 위치는 주행 기록과 같음 (지도 원점을 정하는 기준)
             self.pose = (s.odom if self.start_pose is None else self.start_pose).copy()
         elif prior is not None:
@@ -171,6 +201,10 @@ class ScanMatcher:
         self.last = None                         # 이번 스캔에서 정합을 안 했으면 None (지도 점이 아직 적음)
         pts = self._endpoints(s)
         every = pts
+        if self.move_win > 0:
+            # 지도는 move_win초, 정합은 4배(6초) 전과 비교: 섰다 가는 차가 멈춘 사이 정합에 들어왔다가 다시 출발하며 끌고 가지 않게
+            now = self._track if before is None else compose(self._track, relative(before, self.pose))
+            pts, every = pts[~self._moved(s, pts, now, 4 * self.move_win)], pts[~self._moved(s, pts, now, self.move_win)]
         if self.free is not None:
             pts = pts[~self._moving(pts, self.pose)]      # 큰 차가 시야를 덮어 20개도 안 남으면 아래에서 정합을 건너뛰고 예측을 믿음
 
@@ -211,10 +245,16 @@ class ScanMatcher:
             self._field_age += 1
 
         if self.free is not None:
-            pts = every[~self._moving(every, self.pose)]
+            every = every[~self._moving(every, self.pose)]
             self.free.integrate(s, self.pose)
-        self.last_pts = pts
-        self._add(pts, self.pose)
+        if self.move_win > 0:
+            if before is not None:
+                self._track = compose(self._track, relative(before, self.pose))
+            self._recent.append((self._track, s))
+            while s.t - self._recent[0][1].t > 4 * self.move_win + 1.0:
+                self._recent.popleft()
+        self.last_pts = every
+        self._add(every, self.pose)
         return self.pose.copy()
 
     def _add(self, pts: np.ndarray, pose: np.ndarray) -> None:

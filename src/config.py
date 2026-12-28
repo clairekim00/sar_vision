@@ -76,6 +76,7 @@ class Settings:
     gyro_tail: bool = False             # EKF 예측에서 스캔 직전 빠진 자이로 조각(0~50 ms)을 마지막 값으로 채우기 (ekf일 때, 녹화 비교는 worklog 12-24)
     start_still: bool = False           # 로봇이 도는 중(10°/s 초과)이면 멈춰 세운 뒤 지도를 시작 (Unity 패킷에 IMU가 있을 때, 녹화 비교는 worklog 12-28)
     dyn_cell: float = 0.0               # 움직이는 점을 스캔 정합에서 빼기: 빈 칸 격자 크기 m (0 = 끔, 켤 때 0.25). 녹화·sim2d 비교는 worklog 12-24
+    move_win: float = 0.0               # 움직이는 물체의 점만 스캔 정합에서 빼기: 몇 초 전 스캔과 비교할지 (0 = 끔, 켤 때 1.5와 dyn_cell 0). 녹화 비교는 worklog 12-28
     field_every: int = 10               # 스캔 정합 점수판(likelihood field)을 스캔 몇 번마다 다시 만들지 (1 = 매 스캔). 녹화 비교는 worklog 12-28
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
     triangulate: bool = False           # 바닥에 투영 못 하는 박스(하체가 가린 사람)를 여러 자리에서 본 방향의 교차로 찾아 확인 (survivor_check="verify"일 때, worklog 12-28)
