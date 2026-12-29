@@ -1,0 +1,16 @@
+diff --git a/src/autonomy/slam.py b/src/autonomy/slam.py
+index 9cf1a72..8113227 100644
+--- a/src/autonomy/slam.py
++++ b/src/autonomy/slam.py
+@@ -217,7 +217,10 @@ class ScanMatcher:
+         if self.move_win > 0:
+             # 지도는 move_win초, 정합은 4배(6초) 전과 비교: 섰다 가는 차가 멈춘 사이 정합에 들어왔다가 다시 출발하며 끌고 가지 않게
+             now = self._track if before is None else compose(self._track, relative(before, self.pose))
+-            pts, every = pts[~self._moved(s, pts, now, 4 * self.move_win)], pts[~self._moved(s, pts, now, self.move_win)]
++            old, new = self._moved(s, pts, now, 4 * self.move_win), self._moved(s, pts, now, self.move_win)
++            if new.sum() > 0.2 * len(pts) and (~(old | new)).sum() >= 20:       # 20점 미만이면 정합을 건너뛰어 헛도는 바퀴를 믿게 됨 (150716 464초). 옆에 서 있던 큰 차가 출발하는 순간은 6초 전 비교가 놓침 (133609 96.9초, 0.6초에 1.6 m 끌려감). 늘 같이 쓰면 다른 녹화가 나빠짐
++                old |= new
++            pts, every = pts[~old], pts[~new]
+         if self.free is not None:
+             pts = pts[~self._moving(pts, self.pose)]      # 큰 차가 시야를 덮어 20개도 안 남으면 아래에서 정합을 건너뛰고 예측을 믿음
+ 
