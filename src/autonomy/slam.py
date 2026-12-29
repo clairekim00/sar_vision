@@ -108,6 +108,13 @@ class ScanMatcher:
         near = np.max([g.logodds[y + j, x + i] for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0)
         return own & (near <= 0)
 
+    def _on_map(self, pts: np.ndarray, n: int = 10) -> np.ndarray:
+        """예측 위치에서 장애물로 n번 이상 찍힌 칸(옆 칸 포함) 위의 끝점."""
+        c, s = np.cos(self.pose[2]), np.sin(self.pose[2])
+        p = np.floor(self._px(pts @ np.array([[c, s], [-s, c]]) + self.pose[:2])).astype(int)
+        x, y = np.clip(p[:, 0], 1, self.w - 2), np.clip(p[:, 1], 1, self.h - 2)
+        return np.max([self.hits[y + j, x + i] for i in (-1, 0, 1) for j in (-1, 0, 1)], axis=0) >= n
+
     def _moved(self, s: Scan, pts: np.ndarray, now: np.ndarray, age: float, margin: float = 0.3, share: float = 0.25) -> np.ndarray:
         """움직이는 물체의 끝점 (True = 뺌, now = _track의 이번 예측): age초 전 스캔의 빔이 margin m 넘게 뚫고 지나간 자리에 찍힌 점이 share 넘는 덩어리.
         shortcut: 로봇에게서 멀어지는 물체는 못 잡음 (새 자리가 전에는 물체 뒤에 가려져 있었음), 그런 틀어짐이 보이면 덩어리 추적으로 바꾸기."""
@@ -127,7 +134,13 @@ class ScanMatcher:
             lab = np.cumsum(cut)
             if not cut[0]:
                 lab[lab == lab[-1]] = lab[0]                                      # 한 바퀴의 처음과 끝이 같은 덩어리
-            out = (np.bincount(lab, new) / np.maximum(np.bincount(lab), 1) > share)[lab]
+            n = np.maximum(np.bincount(lab), 1)
+            # 이미 지도에 있고 차보다 긴(8 m) 덩어리는 벽: 옛 빔이 지나친 것으로 보여도 남김 (074929 88초, 18 m 벽). 길이를 안 보면 섰다 가는 차까지 남겨 틀어짐
+            lo, hi = np.full((2, len(n), 2), [[[np.inf]], [[-np.inf]]])
+            np.minimum.at(lo, lab, pts)
+            np.maximum.at(hi, lab, pts)
+            wall = (np.bincount(lab, self._on_map(pts)) / n > 0.5) & (np.hypot(*(hi - lo).T) > 8.0)
+            out = ((np.bincount(lab, new) / n > share) & ~wall)[lab]
         return out
 
     # ── likelihood field ──
