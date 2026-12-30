@@ -146,7 +146,8 @@ class SurvivorMap:
         return out
 
     def _crossing_near(self, xy: np.ndarray) -> np.ndarray | None:
-        return next((p for p in self.crossings if np.hypot(*(p - xy)) <= self.reject_radius), None)
+        p = min(self.crossings, key=lambda q: np.hypot(*(q - xy)), default=None)
+        return p if p is not None and np.hypot(*(p - xy)) <= self.reject_radius else None
 
     def reject(self, xy: np.ndarray) -> int:
         """확인했는데 바라보는 동안 거의 안 잡힌 자리: 지우지 않고 확정 기준을 두 배로 올림 (확정됐으면 기준을 채울 때까지 취소).
@@ -188,11 +189,12 @@ class SurvivorMap:
             for x, y, t in zip(c.xs, c.ys, c.ts):
                 if t >= t0 and (x - xy[0]) ** 2 + (y - xy[1]) ** 2 <= r * r:
                     n += 1
-        if self._crossing_near(xy) is not None:               # 방향 교차로 찾은 자리는 바닥 투영이 안 되므로 그쪽(5° 안)을 향한 박스도 셈
+        p = self._crossing_near(xy)
+        if p is not None:                                     # 방향 교차로 찾은 자리는 바닥 투영이 안 되므로 교차 위치 쪽(10° 안)을 향한 박스도 셈
             for t, x, y, a, _ in reversed(self.rays):
                 if t < t0:
                     break
-                n += abs(wrap(math.atan2(xy[1] - y, xy[0] - x) - a)) <= math.radians(5)
+                n += abs(wrap(math.atan2(p[1] - y, p[0] - x) - a)) <= math.radians(10)
         return n
 
     def add(self, x: float, y: float, conf: float, rng: float, t: float, fid: int = -1) -> None:
