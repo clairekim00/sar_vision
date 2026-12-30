@@ -7,5 +7,5 @@
 cd "$(dirname "$0")/.."
 source .venv/bin/activate
 export SAR_GYRO_TAIL=${SAR_GYRO_TAIL:-1} SAR_DYN_CELL=${SAR_DYN_CELL:-0.25} SAR_START_STILL=${SAR_START_STILL:-1}   # unity_batch.sh와 같은 값
-export SAR_COLLISION_GUARD=${SAR_COLLISION_GUARD:-0}   # 충돌 예측 + 후방 카메라 점 (12-30, sim2d에서 발견이 줄어 기본 꺼짐). 켜려면 앞에 SAR_COLLISION_GUARD=1
+export SAR_COLLISION_GUARD=${SAR_COLLISION_GUARD:-1}   # 충돌 예측 (라이다만, 12-30 sim2d로만 확인). 끄려면 앞에 SAR_COLLISION_GUARD=0
 SAR_SURVIVOR_CHECK=${SAR_SURVIVOR_CHECK:-verify} SAR_EKF=1 SAR_RTH=1 SAR_MISSION_TIME=600 SAR_EXPECTED_SURVIVORS=8 exec python main.py run --drive "$@"

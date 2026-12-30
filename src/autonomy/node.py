@@ -152,7 +152,7 @@ class AutonomyNode:
                 self.session.on_gt_low(GtLow.from_event(ev))
             elif ev.get("type") == "depth":
                 f = DepthFrame.from_event(ev)
-                if self.collision_guard or not f.rear:               # 후방 카메라 점은 충돌 예측을 켰을 때만 씀 (sim2d에서 발견이 줄어듦, worklog 12-30)
+                if not f.rear:               # 후방 카메라는 화면 표시·녹화만: 주행에 쓰면 sim2d에서 탐색률이 줄고 접촉은 안 줄어듦 (worklog 12-30)
                     self.session.on_depth(f)                         # 같은 seq 스캔 바로 뒤에 옴
         elif kind == KIND_SCAN:
             scan = Scan.parse(body)

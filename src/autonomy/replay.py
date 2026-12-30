@@ -40,7 +40,8 @@ def run(path: Path | None = None, cell: float = 0.5, out: Path | None = None, ev
         elif isinstance(item, GtGrid):
             s.on_gt_grid(item)
         elif isinstance(item, DepthFrame):
-            s.on_depth(item)
+            if not item.rear:            # 실주행(node.py)과 같게
+                s.on_depth(item)
         elif isinstance(item, FrameMeta):
             s.on_meta(item)
         elif isinstance(item, Dets):
