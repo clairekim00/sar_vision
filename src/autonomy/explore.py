@@ -93,6 +93,7 @@ class Explorer:
         # 생존자 확인: 의심 탐지(확정 전 군집)가 생기면 경계 탐색을 잠시 멈추고 보이는 자리로 가서 바라봄 (check_*)
         self.check_enabled = False              # 기본 꺼짐: 2026-12-06 Unity 1회에서 임무 지표가 나빠짐 (sim2d 사람 모델로 켬·끔 비교 전까지)
         self.check_max_dist = 25.0               # 이보다 먼 의심 위치는 아직 안 감 (직선 거리 m)
+        self.check_max_dist_tri = 12.0           # 방향 교차로 찾은 자리는 이 안에서만: 16~18 m에서 되돌아간 Unity 4회 모두 가던 쪽 사람을 놓침, 7~9 m 3회는 괜찮음 (12-30)
         self.check_timeout = 45.0                # 확인 하나에 쓰는 최대 시간 (초)
         self.look_time = 5.0                     # 보이는 자리에 도착해 바라보는 시간 (초): 18 fps면 관측 40번에 약 2~3초
         self.check_r = (4.0, 7.0)                # 볼 자리 거리 범위 (m): 가는 길에 이 범위에서 보이면 바로 바라봄, 아니면 볼 자리(경로 끝)에 도착해서
@@ -194,6 +195,8 @@ class Explorer:
             if any(np.hypot(*(s - c)) < 3.0 for c in self._checked):
                 continue
             d = float(np.hypot(*(s - pose[:2])))
+            if d > self.check_max_dist_tri and self.survivors is not None and any(np.array_equal(s, p) for p in self.survivors.crossings):
+                continue                         # _checked에 안 넣음: 나중에 가까이 지나가면 확인
             if d < bd:
                 best, bd = s, d
         if best is None:
