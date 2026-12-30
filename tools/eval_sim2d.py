@@ -32,6 +32,11 @@ CONFIGS = {
     # 임무 지표: 조난자 8명 + 거짓 탐지 잔해 8개 (카메라 탐지 모델은 Unity 녹화에서 맞춤). 주행은 dwa+loop와 같고, check만 의심 탐지를 다가가 확인
     "people": dict(local="dwa", loop=True, people=True, check=False),
     "people+check": dict(local="dwa", loop=True, people=True, check=True),
+    # 충돌 예측·후방 카메라 (물체 접촉 수로 비교). lowobj = 움직이는 물체 절반이 라이다보다 낮음
+    "verify+guard": dict(local="dwa", loop=True, people=True, check=True, verify=True, guard=True),
+    "lowobj": dict(local="dwa", loop=True, people=True, check=True, verify=True, low_agents=True),
+    "lowobj+guard": dict(local="dwa", loop=True, people=True, check=True, verify=True, low_agents=True, guard=True),
+    "lowobj+rear": dict(local="dwa", loop=True, people=True, check=True, verify=True, low_agents=True, guard=True, rear=True),
     "people+verify": dict(local="dwa", loop=True, people=True, check=True, verify=True),
 }
 

@@ -56,6 +56,10 @@ class Explorer:
         self.follower = follower or (DWAFollower() if local == "dwa" else PathFollower())
         self.tracker = ObstacleTracker() if local == "dwa" else None
         self.dyn_wait = dyn_wait
+        # 충돌 예측: 나가는 모든 명령(후진·회전·정지 포함)을 움직이는 물체의 예측 위치와 비교해 위험하면 바꿈 (dwa.guard, 기본 꺼짐)
+        self.guard_enabled = False
+        self._guard_ctx = None                   # 이번 스텝의 (위치, 스캔, 장애물 점, 물체 트랙)
+        self._t_guard_log = -1e9
         self.stall_time, self.stall_dist, self.escape_time = stall_time, stall_dist, escape_time
         self._stall = (None, 0.0)
         self._escape_until = -1.0
@@ -89,7 +93,7 @@ class Explorer:
         self.stats = {"plans": 0, "goals": 0, "reached": 0, "blacklisted": 0, "bumps": 0, "blocked_replans": 0,
                       "dyn_waits": 0, "stalls": 0, "wedged": 0, "wedge_giveup": 0, "end_blocked": 0,
                       "checks": 0, "check_confirmed": 0, "check_failed": 0, "check_rejected": 0,
-                      "maneuvers": 0, "maneuver_none": 0, "maneuver_abort": 0}
+                      "guards": 0, "guards_rear": 0, "maneuvers": 0, "maneuver_none": 0, "maneuver_abort": 0}
         # 생존자 확인: 의심 탐지(확정 전 군집)가 생기면 경계 탐색을 잠시 멈추고 보이는 자리로 가서 바라봄 (check_*)
         self.check_enabled = False              # 기본 꺼짐: 2026-12-06 Unity 1회에서 임무 지표가 나빠짐 (sim2d 사람 모델로 켬·끔 비교 전까지)
         self.check_max_dist = 25.0               # 이보다 먼 의심 위치는 아직 안 감 (직선 거리 m)
@@ -467,9 +471,28 @@ class Explorer:
             log.info("복귀 경로가 %.0f → %.0f m로 길어짐: 옛 경로의 막힌 점 %d개를 복귀 끝까지 장애물로 고정", old_len, p.goal.dist, len(blocked))
 
     def _send(self, cmd: Command) -> Command:
+        if self.guard_enabled and self._guard_ctx is not None and hasattr(self.follower, "guard"):
+            pose, scan, extra, tracks, now = self._guard_ctx
+            self._guard_ctx = None               # 한 스텝에 한 번
+            g = self.follower.guard(pose, scan, extra, tracks, cmd)
+            if g is not None:
+                cmd = self._on_threat(pose, now, cmd, *g)
         self.last_cmd = cmd
         self.send({"type": "cmd_vel", "lin": round(cmd.lin, 3), "ang": round(cmd.ang, 3)})
         return cmd
+
+    def _on_threat(self, pose: np.ndarray, now: float, old: Command, new: Command, ttc: float, tr) -> Command:
+        d = tr.pos - pose[:2]
+        bearing = math.degrees(math.remainder(math.atan2(d[1], d[0]) - pose[2], 2 * math.pi))      # 왼쪽 +
+        rear = abs(bearing) > 90.0
+        self.stats["guards"] += 1
+        self.stats["guards_rear"] += rear
+        self.send({"type": "collision", "sec": round(ttc, 2), "x": round(bearing, 1), "y": round(float(np.hypot(*d)), 2)})   # Unity 화면 경고
+        if now - self._t_guard_log >= 2.0:
+            self._t_guard_log = now
+            log.info("충돌 예측: %s %.0f° %.1f m, 속도 %.1f m/s, %.1f초 뒤 → 명령 (%.1f, %.1f) → (%.1f, %.1f)", "뒤" if rear else "앞", bearing,
+                     np.hypot(*d), tr.speed, ttc, old.lin, old.ang, new.lin, new.ang)
+        return new
 
     def _fail_goal(self, now: float, why: str) -> None:
         if self.check is not None:               # 확인하러 가다가 막힘·진척 없음 → 확인만 끝내고 경계는 블랙리스트하지 않음
@@ -519,8 +542,8 @@ class Explorer:
             self._wedge_spots.clear()
 
     def step(self, grid, pose: np.ndarray, scan, now: float, low_pts: np.ndarray | None = None,
-             suspects: np.ndarray | None = None, confirmed: np.ndarray | None = None) -> Command:
-        """suspects/confirmed: 생존자 의심·확정 위치 (Locator.suspects, 정답 아님). 없으면 경계 탐색만."""
+             suspects: np.ndarray | None = None, confirmed: np.ndarray | None = None, rear: np.ndarray | None = None) -> Command:
+        """rear: 후방 깊이 카메라 점 (MappingSession.take_rear). suspects/confirmed: 생존자 의심·확정 위치 (Locator.suspects, 정답 아님). 없으면 경계 탐색만."""
         if self.home is None:
             self.home, self._t_start = pose[:2].copy(), now
         if self._last_xy is not None:
@@ -539,7 +562,7 @@ class Explorer:
 
         tracks = []
         if self.tracker is not None:
-            self.tracker.update(scan, pose, grid, now)
+            self.tracker.update(scan, pose, grid, now, rear)
             tracks = self.tracker.moving()
         bumps = np.array(self.planner.bumps) if self.planner.bumps else None
         # 깊이 카메라로 본 낮은 장애물: 전역 계획(비용 지도)과 DWA(차체 충돌 검사) 둘 다에 장애물로 준다
@@ -550,6 +573,7 @@ class Explorer:
         if self._wedge_marks:
             marks = np.array([p for p, _ in self._wedge_marks])
             bumps = marks if bumps is None else np.concatenate([bumps, marks])
+        self._guard_ctx = (pose, scan, bumps, tracks, now)
 
         # 탈출 동작 실행 중: 매 스텝 차체가 더 파고들지 않는지 확인하며 계획한 명령을 그대로
         if self._maneuver:
@@ -646,9 +670,7 @@ class Explorer:
             return self._send(Command(0.0, 0.0, done=True))
         if now < self._escape_until:
             esc = getattr(self.follower, "escape_cmd", None)       # DWA: 뒤·앞 여유를 라이다로 확인
-            self.last_cmd = esc(pose, scan, bumps) if esc else Command(-0.3, 0.0)
-            self.send({"type": "cmd_vel", "lin": round(self.last_cmd.lin, 3), "ang": round(self.last_cmd.ang, 3)})
-            return self.last_cmd
+            return self._send(esc(pose, scan, bumps) if esc else Command(-0.3, 0.0))
 
         if self.check is None and (self.mode == "explore" or (self.mode == "return" and self.rth_reason == "explored")):
             self._start_check(pose, now, suspects)     # 복귀 중엔 탐색이 끝나서 돌아오는 경우만 남은 의심 위치 확인
@@ -699,6 +721,4 @@ class Explorer:
             self._t_block = None
             self._t_dyn = None
 
-        self.last_cmd = cmd
-        self.send({"type": "cmd_vel", "lin": round(cmd.lin, 3), "ang": round(cmd.ang, 3)})
-        return cmd
+        return self._send(cmd)

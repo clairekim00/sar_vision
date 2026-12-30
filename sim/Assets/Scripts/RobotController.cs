@@ -1,11 +1,11 @@
-// 궤도형 수색 로봇: 지도 전체를 구석구석 탐색하며, 센서 헤드를 천천히 360° 돌려 사방을 살핀다.
+// 궤도형 수색 로봇: 지도 전체를 구석구석 탐색하며, 센서 헤드로 앞쪽 180°를 훑는다 (뒤쪽은 고정 후방 카메라 RearCamera.cs).
 //
 // 자동 탐색(기본):
 //   1) 시작 시 장애물 지도(NavGrid)를 만들고, 지도 전체에 일정 간격으로 탐색 지점을 깐다
 //      (도로·골목·건물 사이·무너진 건물 안쪽까지, 로봇이 갈 수 있는 곳만)
 //   2) 가장 가까운 미방문 지점까지 길을 찾아 이동 (지나가며 근처 지점은 방문 처리)
 //   3) 모든 지점을 방문하면 다시 처음부터
-// 센서 헤드: 이동 중에도 scanSpeed(도/초)로 계속 360° 회전 → 사방을 빠짐없이 촬영
+// 센서 헤드: 이동 중에도 정면 ±panLimit(90°)를 평균 scanSpeed(도/초)로 왕복 → 앞쪽 180° 촬영 (2026-12-30, 전에는 360° 회전)
 //
 // 조작:
 //   P 자동/수동 전환   W/S 전진/후진   A/D 회전   Shift 빠르게
@@ -33,15 +33,14 @@ public class RobotController : MonoBehaviour
     public Transform obstaclePeople;        // 밟지 않도록 피할 조난자들
     public Vector3[] perimeterViewpoints;   // 바깥 탐색 지점: 건물 둘레 + 도로 (있으면 격자 대신 사용)
     public Vector3[] interiorViewpoints;    // 건물 안쪽 탐색 지점 (도착하면 멈춰서 한 바퀴 수색)
-    public Vector3[] structureCenters;      // 헤드가 바라볼 건물·잔해 중심
-    public float structureLookRange = 30f;
     public float interiorVisitRadius = 1.5f;
 
     [Header("센서 헤드")]
     public Transform pan;
     public Transform tilt;
     public bool scan = true;
-    public float scanSpeed = 20f;           // 도/초 — 한 바퀴 18초
+    public float scanSpeed = 20f;           // 도/초 (평균) — 앞쪽 180° 왕복 18초
+    public float panLimit = 90f;            // 헤드가 정면에서 좌우로 돌아가는 최대 각 (도)
     [Range(-30f, 60f)] public float tiltAngle = 4f;    // 아래로 숙인 각도
     public Light spotlight;
 
@@ -231,7 +230,7 @@ public class RobotController : MonoBehaviour
             if (_interior[i])
             {
                 InteriorVisited++;
-                _dwellUntil = Time.time + 360f / Mathf.Max(5f, scanSpeed);   // 건물 안: 멈춰서 헤드 한 바퀴
+                _dwellUntil = Time.time + 360f / Mathf.Max(5f, scanSpeed);   // 건물 안: 멈춰서 몸체를 한 바퀴
             }
         }
     }
@@ -403,25 +402,6 @@ public class RobotController : MonoBehaviour
 
     static Vector3 Flat(Vector3 v) => new Vector3(v.x, 0, v.z);
 
-    /// <summary>가장 가까운 건물·잔해 중심의 방향(차체 기준 각도). 범위 안에 없으면 false.</summary>
-    bool NearestStructure(out float panAngle)
-    {
-        panAngle = 0f;
-        if (structureCenters == null || structureCenters.Length == 0) return false;
-        Vector3 p = Flat(transform.position);
-        float best = structureLookRange * structureLookRange;
-        int bi = -1;
-        for (int i = 0; i < structureCenters.Length; i++)
-        {
-            float d = (Flat(structureCenters[i]) - p).sqrMagnitude;
-            if (d < best) { best = d; bi = i; }
-        }
-        if (bi < 0) return false;
-        Vector3 local = transform.InverseTransformPoint(structureCenters[bi]);
-        panAngle = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
-        return true;
-    }
-
     // ───────────────────────── 매 프레임 ─────────────────────────
     void Update()
     {
@@ -452,6 +432,9 @@ public class RobotController : MonoBehaviour
         else if (Focusing || Dwelling)
         {
             targetSpeed = 0f;
+            // 헤드는 앞쪽 180°만 봄: 뒤에 있는 대상은 몸체를 돌려서, 건물 안은 몸체를 한 바퀴 돌며 살핌
+            if (!Focusing) _yaw += scanSpeed * dt;
+            else if (Mathf.Abs(PanTo(_focusPoint)) > panLimit) steerTo = _focusPoint;
         }
         else if (autopilot && _investigating)
         {
@@ -592,27 +575,16 @@ public class RobotController : MonoBehaviour
         var targetRot = Quaternion.Euler(Mathf.Clamp(pitch, -35, 35), _yaw, Mathf.Clamp(roll, -30, 30));
         transform.SetPositionAndRotation(pos, Quaternion.Slerp(transform.rotation, targetRot, 1f - Mathf.Exp(-12f * dt)));
 
-        // ── 센서 헤드: 천천히 360° 회전 ──
+        // ── 센서 헤드: 앞쪽 180°(±panLimit) 왕복. 뒤로 넘어가지 않게 각도를 감지 않는 MoveTowards ──
         if (Focusing && pan != null)
         {
-            Vector3 local = transform.InverseTransformPoint(_focusPoint);
-            float want = Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
-            _panAngle = Mathf.MoveTowardsAngle(_panAngle, want, 90f * dt);
+            _panAngle = Mathf.MoveTowards(_panAngle, Mathf.Clamp(PanTo(_focusPoint), -panLimit, panLimit), 90f * dt);
         }
         else if (scan)
         {
-            if (Dwelling || !NearestStructure(out float toward))
-            {
-                // 건물 안에서 멈춰 있을 때·주변에 건물이 없을 때: 천천히 360° 회전
-                _panAngle = Mathf.DeltaAngle(0, _panAngle + scanSpeed * dt);
-            }
-            else
-            {
-                // 가장 가까운 건물 쪽을 중심으로 ±70° 천천히 훑기
-                _sweepT += dt;
-                float want = toward + Mathf.Sin(_sweepT * Mathf.PI * 2f / 9f) * 70f;
-                _panAngle = Mathf.MoveTowardsAngle(_panAngle, want, scanSpeed * 1.5f * dt);
-            }
+            _sweepT += dt;
+            float want = Mathf.Sin(_sweepT * Mathf.PI * 2f * scanSpeed / (4f * panLimit)) * panLimit;
+            _panAngle = Mathf.MoveTowards(_panAngle, want, scanSpeed * 2f * dt);
         }
         if (pan != null) pan.localRotation = Quaternion.Euler(0, _panAngle, 0);
         if (tilt != null) tilt.localRotation = Quaternion.Euler(tiltAngle, 0, 0);
@@ -620,6 +592,13 @@ public class RobotController : MonoBehaviour
         // ── 바퀴 회전 ──
         float spin = _speedNow * dt / 0.13f * Mathf.Rad2Deg;
         foreach (var w in _wheels) w.Rotate(0, spin, 0, Space.Self);
+    }
+
+    /// <summary>정면에서 그 위치까지의 헤드 각 (도, 오른쪽 +, -180~180).</summary>
+    float PanTo(Vector3 world)
+    {
+        Vector3 local = transform.InverseTransformPoint(world);
+        return Mathf.Atan2(local.x, local.z) * Mathf.Rad2Deg;
     }
 
     float Ground(Vector3 p)
@@ -654,7 +633,7 @@ public class RobotController : MonoBehaviour
         string mode = externalControl ? (EStop ? "PYTHON AUTONOMY — E-STOP (범퍼)" : $"PYTHON AUTONOMY  v {_cmdLin:0.0} m/s  w {_cmdAng:0.0} rad/s")
                     : Focusing ? "TARGET LOCK" : Yielding ? "YIELD (구급차 대기)" : _investigating ? "INVESTIGATE (가까이 확인)"
                     : Dwelling ? "INDOOR SCAN (건물 내부 수색)" : "SEARCH MODE";
-        Hud.Label(new Rect(18, 34, 420, 22), $"{mode}  [{(autopilot ? "자동 탐색" : "수동")}]  헤드 360° {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
+        Hud.Label(new Rect(18, 34, 420, 22), $"{mode}  [{(autopilot ? "자동 탐색" : "수동")}]  헤드 전방 180° {(scan ? "ON" : "OFF")}  조명 {(spotlight != null && spotlight.enabled ? "ON" : "OFF")}");
         Hud.Label(new Rect(18, 54, 420, 22), $"Location : {LatLonText(transform.position)}   방향 {heading:000}°");
         float pct = _viewpoints.Count > 0 ? 100f * VisitedCount / _viewpoints.Count : 0f;
         Hud.Label(new Rect(18, 74, 420, 22), $"탐색 {VisitedCount}/{_viewpoints.Count} ({pct:0}%)  건물 안 {InteriorVisited}/{InteriorCount}{(Rounds > 0 ? $"  {Rounds + 1}회차" : "")}  {_speedNow:0.0} m/s");

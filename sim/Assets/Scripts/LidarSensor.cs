@@ -130,6 +130,7 @@ public class LidarSensor : MonoBehaviour
         if (connected)
         {
             _streamer.SendSensor(Pack());
+            RearCamera.Depth?.Capture(_seq - 1);
             if (DepthSensor.Instance != null) DepthSensor.Instance.Capture(_seq - 1);      // 같은 seq·같은 위치의 깊이 이미지 (낮은 잔해 감지)
         }
     }

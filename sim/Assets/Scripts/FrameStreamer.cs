@@ -42,6 +42,7 @@ public class SarMsg
     public float lin, ang;
     public bool on;
     // {"type":"look","x":지도 x(= 월드 x),"y":지도 y(= 월드 z),"sec":초} = 센서 헤드를 그 위치로 sec초 돌림 (Python 생존자 확인)
+    // {"type":"collision","sec":충돌까지 초,"x":방위(도, 왼쪽 +),"y":거리 m} = Python 충돌 예측 경고 (RearCamera가 화면에 표시)
     public float x, y, sec;
 }
 

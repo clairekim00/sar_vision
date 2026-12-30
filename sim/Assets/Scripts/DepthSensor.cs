@@ -5,6 +5,7 @@
 // 이벤트 JSON (FrameStreamer.SendEvent, 스캔 패킷 바로 뒤):
 //   {"type":"depth","seq":스캔 seq,"t":Time.time,"w":48,"h":24,"hfov":87,"vfov":58,"pitch":20,"fwd":0.7,"left":0,"height":0.45,
 //    "rmax":4,"d":"base64 uint16 little-endian, mm, 행 우선, 첫 행이 위, 0 = 반사 없음"}
+//   (후방 카메라는 "yaw":180 이 붙음: 광축이 로봇 정면에서 왼쪽으로 돌아간 각. RearCamera.cs가 두 번째 DepthSensor를 단다)
 //   fwd/left/height: 카메라의 로봇 기준 앞·왼쪽 위치(m)와 바닥 위 높이, pitch: 아래로 숙인 각(도)
 // 정답 (평가용, 접속할 때마다 한 번):
 //   {"type":"gt_low","min":[x,y],"cell":0.5,"w":W,"h":H,"occ":"base64, 1바이트/칸"}
@@ -21,6 +22,7 @@ public class DepthSensor : MonoBehaviour
     public float hfov = 87f;                 // 가로 시야각 (도)
     public float vfov = 58f;                 // 세로 시야각 (도)
     public float pitch = 20f;                // 아래로 숙인 각 (도)
+    public float yaw = 0f;                   // 광축이 정면에서 돌아간 각 (도). 180 = 후방
     public float mountForward = 0.7f;        // 로봇 원점에서 앞으로 (m, 차체 앞 끝 0.72 m)
     public float mountHeight = 0.45f;        // 바닥 위 높이 (m)
     public float rangeMax = 4f;              // m
@@ -32,7 +34,8 @@ public class DepthSensor : MonoBehaviour
     public float blockHeight = 0.5f;         // 차체 검사 상자가 바닥에서 0.55 m부터 (RobotController.BodyHalf) — 이 높이 이상이면 걸림
     public float gtCell = 0.5f;
 
-    public static DepthSensor Instance { get; private set; }
+    public static DepthSensor Instance { get; private set; }     // 앞쪽
+    bool Rear => yaw != 0f;
 
     LidarSensor _lidar;
     RobotController _robot;
@@ -55,14 +58,14 @@ public class DepthSensor : MonoBehaviour
 
     void Start()
     {
-        Instance = this;
+        if (!Rear) Instance = this;
         _lidar = GetComponent<LidarSensor>();
         _robot = GetComponent<RobotController>();
         _streamer = FindAnyObjectByType<FrameStreamer>();
         _mask = ~(1 << 2);                    // Ignore Raycast 제외 (라이다와 같음)
         BuildRays();
-        BuildGtLow();
-        Debug.Log($"[SAR] 깊이 카메라: {width}x{height}, {hfov:0}°x{vfov:0}°, 숙임 {pitch:0}°, 앞 {mountForward:0.00} m 높이 {mountHeight:0.00} m, 최대 {rangeMax:0} m");
+        if (!Rear) BuildGtLow();
+        Debug.Log($"[SAR] {(Rear ? "후방 " : "")}깊이 카메라: {width}x{height}, {hfov:0}°x{vfov:0}°, 숙임 {pitch:0}°, 앞 {mountForward:0.00} m 높이 {mountHeight:0.00} m, 최대 {rangeMax:0} m");
     }
 
     // 광선 방향: 광축 = (cos p, 0, -sin p), 이미지 오른쪽 = (0, -1, 0), 이미지 아래 = (-sin p, 0, -cos p)  (python depth.camera_rays와 같음)
@@ -99,8 +102,10 @@ public class DepthSensor : MonoBehaviour
         // 라이다와 같은 기준: 로봇 방향은 수평(yaw만), 바닥은 로봇 아래 바닥 높이
         Vector3 f = transform.forward; f.y = 0f; f.Normalize();
         Vector3 left = new Vector3(-f.z, 0f, f.x);                          // 지도 좌표의 왼쪽 (Unity z = 지도 y)
+        Vector3 body = f;
+        if (Rear) { var q = Quaternion.Euler(0f, -yaw, 0f); f = q * f; left = q * left; }        // 광선만 돌림 (설치 위치는 몸체 기준)
         float ground = _lidar != null ? _lidar.Ground() : transform.position.y;
-        Vector3 cam = new Vector3(transform.position.x, ground + mountHeight, transform.position.z) + f * mountForward;
+        Vector3 cam = new Vector3(transform.position.x, ground + mountHeight, transform.position.z) + body * mountForward;
 
         var mm = new byte[width * height * 2];
         for (int i = 0; i < _rays.Length; i++)
@@ -116,6 +121,14 @@ public class DepthSensor : MonoBehaviour
                 if (_hits[k].collider.transform.IsChildOf(transform)) continue;     // 로봇 자기 몸
                 if (best == 0f || _hits[k].distance < best) best = _hits[k].distance;
             }
+            if (Rear)                                                                // 구급차는 충돌체가 없어 따로 (LidarSensor와 같음)
+                foreach (var v in RescueVehicle.All)
+                {
+                    if (v == null || !v.isActiveAndEnabled) continue;
+                    float t = v.RayHit(cam, dir, maxDist);
+                    float hy = cam.y + dir.y * t - ground;
+                    if (t > 0f && hy > 0.2f && hy < 2.4f && (best == 0f || t < best)) best = t;
+                }
             float z = best / _rayLen[i];                                             // 광축 방향 거리 (깊이 카메라 출력)
             if (best > 0f && _rng.NextDouble() >= dropout)
                 z = Mathf.Clamp(z + Gauss(noiseBase + noiseQuad * z * z), 0.1f, rangeMax);
@@ -127,7 +140,7 @@ public class DepthSensor : MonoBehaviour
         }
         string json = "{\"type\":\"depth\",\"seq\":" + seq + ",\"t\":" + F(Time.time) + ",\"w\":" + width + ",\"h\":" + height +
                       ",\"hfov\":" + F(hfov) + ",\"vfov\":" + F(vfov) + ",\"pitch\":" + F(pitch) + ",\"fwd\":" + F(mountForward) +
-                      ",\"left\":0,\"height\":" + F(mountHeight) + ",\"rmax\":" + F(rangeMax) +
+                      ",\"left\":0,\"height\":" + F(mountHeight) + ",\"rmax\":" + F(rangeMax) + (Rear ? ",\"yaw\":" + F(yaw) : "") +
                       ",\"d\":\"" + Convert.ToBase64String(mm) + "\"}";
         _streamer.SendEvent(json);
     }

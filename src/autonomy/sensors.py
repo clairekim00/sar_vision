@@ -122,7 +122,7 @@ class GtPeople:
 
 @dataclass
 class DepthFrame:
-    """앞쪽 깊이 카메라 한 장 (Unity DepthSensor.cs, 이벤트 JSON). 라이다 스캔 직후 같은 seq로 온다.
+    """앞쪽·뒤쪽 깊이 카메라 한 장 (Unity DepthSensor.cs, 이벤트 JSON). 라이다 스캔 직후 같은 seq로 온다.
 
     depth: (h, w) float32, 광축 방향 거리(z-depth, m), 0 = 반사 없음. 첫 행이 위.
     카메라 자세는 로봇 기준: 앞 fwd m, 왼쪽 left m, 바닥에서 height m, 아래로 pitch도 숙임. 가로·세로 시야각 hfov·vfov(도).
@@ -137,19 +137,24 @@ class DepthFrame:
     height: float
     rmax: float
     depth: np.ndarray
+    yaw: float = 0.0        # 광축이 로봇 정면에서 왼쪽으로 돌아간 각 (도). 180 = 후방 고정 카메라 (2026-12-30~, 옛 녹화엔 없음)
+
+    @property
+    def rear(self) -> bool:
+        return abs(self.yaw) > 90.0
 
     @classmethod
     def from_event(cls, ev: dict) -> "DepthFrame":
         w, h = int(ev["w"]), int(ev["h"])
         mm = np.frombuffer(base64.b64decode(ev["d"]), dtype="<u2").reshape(h, w)
         return cls(int(ev["seq"]), float(ev["t"]), float(ev["hfov"]), float(ev["vfov"]), float(ev["pitch"]), float(ev["fwd"]),
-                   float(ev["left"]), float(ev["height"]), float(ev["rmax"]), mm.astype(np.float32) / 1000.0)
+                   float(ev["left"]), float(ev["height"]), float(ev["rmax"]), mm.astype(np.float32) / 1000.0, float(ev.get("yaw", 0.0)))
 
     def to_event(self) -> dict:
         h, w = self.depth.shape
         mm = np.clip(np.round(self.depth * 1000.0), 0, 65535).astype("<u2")
         return {"type": "depth", "seq": self.seq, "t": round(self.t, 3), "w": w, "h": h, "hfov": self.hfov, "vfov": self.vfov,
-                "pitch": self.pitch, "fwd": self.fwd, "left": self.left, "height": self.height, "rmax": self.rmax,
+                "pitch": self.pitch, "fwd": self.fwd, "left": self.left, "height": self.height, "rmax": self.rmax, "yaw": self.yaw,
                 "d": base64.b64encode(mm.tobytes()).decode("ascii")}
 
 

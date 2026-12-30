@@ -28,8 +28,9 @@ class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
                  mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, move_win: float = 0.0, field_every: int = 10, gyro_tail: bool = False,
-                 start_still: bool = False, triangulate: bool = False):
+                 start_still: bool = False, triangulate: bool = False, collision_guard: bool = False):
         self.drive = drive
+        self.collision_guard = collision_guard
         self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
         self.park_xy = [float(v) for v in park_xy.split(",")] if park_xy.strip() else None
         self.ekf = ekf
@@ -101,6 +102,7 @@ class AutonomyNode:
             self.explorer.survivors = self.session.locator.map       # 생존자 확인 판정용 (check_enabled·verify가 켜졌을 때만 씀)
             self.explorer.check_enabled = self.survivor_check in ("check", "verify")
             self.explorer.verify = self.survivor_check == "verify"
+            self.explorer.guard_enabled = self.collision_guard
             self.explorer.rth, self.explorer.mission_time = self.rth, self.mission_time
             self.explorer.expected_survivors = self.expected_survivors
             if self.rth and self.park_xy is not None:
@@ -198,7 +200,7 @@ class AutonomyNode:
                 try:
                     sus, conf = self.session.locator.map.suspects()       # 탐지로 만든 생존자 의심·확정 위치 (정답 아님)
                     self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
-                                       low_pts=self.session.low_points(), suspects=sus, confirmed=conf)
+                                       low_pts=self.session.low_points(), suspects=sus, confirmed=conf, rear=self.session.take_rear())
                     self.session.overlay = self.explorer
                     if self.explorer.mode == "home" and self.home_at is None:
                         self.home_at = time.monotonic()

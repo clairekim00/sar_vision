@@ -15,7 +15,7 @@ from collections import deque
 import numpy as np
 
 from . import viz
-from .depth import LowObstacleMap
+from .depth import LowObstacleMap, contour
 from .grid import OccupancyGrid
 from .metrics import MapScore, coverage, pose_error, score_map
 from .sensors import DepthFrame, Dets, FrameMeta, GtGrid, GtLow, GtPeople, Scan
@@ -66,6 +66,7 @@ class MappingSession:
         self.origin: tuple[np.ndarray, np.ndarray] | None = None   # (첫 스캔의 정답 위치, 주행 기록 위치)
         self.overlay = None                                     # 경계 탐색 운전자 (explore.Explorer) — 스캔 정합 지도에 계획·트랙을 그림
         self.timeline: list[tuple[float, float, float]] = []   # (Unity 시각 s, 주행 m, 탐색률) 10초마다
+        self._rear: np.ndarray | None = None                    # 후방 깊이 카메라의 물체 윤곽 점 (월드), 한 번 꺼내면 비움
         self.low: LowObstacleMap | None = None                  # 깊이 카메라 낮은 장애물 격자 (첫 깊이 프레임에 만듦, depth.py)
         self.gt_low: GtLow | None = None
         self._hist: deque = deque(maxlen=40)                    # (seq, 스캔 정합 위치) — 깊이 프레임을 같은 스캔의 위치에 붙임
@@ -105,6 +106,13 @@ class MappingSession:
             g = self.maps[key]
             self.low = LowObstacleMap(g.origin, (g.w * g.cell, g.h * g.cell))
         self.low.integrate(f, pose)
+        if f.rear:
+            self._rear = contour(f, pose)
+
+    def take_rear(self) -> np.ndarray | None:
+        """아직 안 쓴 후방 카메라 점 (n, 2). 같은 점을 두 번 쓰면 속도가 0으로 끌려가므로 꺼내면 비운다."""
+        r, self._rear = self._rear, None
+        return r
 
     def low_points(self) -> np.ndarray | None:
         """플래너·DWA에 줄 낮은 장애물 칸 중심 (라이다가 이미 아는 칸 제외). 깊이 카메라가 없으면 None."""

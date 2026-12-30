@@ -63,7 +63,7 @@ flowchart LR
 | `1` | 이벤트 JSON: `survivor_confirmed` 등 | 탐지 파이프라인 |
 | `2` | 센서 패킷 (아래) | 자율주행 노드 |
 | `1` + `"type":"gt_grid"` | 정답 장애물 격자 (평가용, 접속마다 한 번) | 자율주행 노드 |
-| `1` + `"type":"depth"` | 깊이 카메라 48×24 (uint16 mm, base64). 스캔 패킷 바로 뒤에 같은 `seq`로 (`DepthSensor.cs`) | 자율주행 노드 |
+| `1` + `"type":"depth"` | 깊이 카메라 48×24 (uint16 mm, base64). 스캔 패킷 바로 뒤에 같은 `seq`로 (`DepthSensor.cs`). 후방 고정 카메라는 `"yaw":180`이 붙음 (`RearCamera.cs`) | 자율주행 노드 |
 | `1` + `"type":"gt_low"` | 정답 낮은 장애물 격자 (평가용, 접속마다 한 번) | 자율주행 노드 |
 
 센서 패킷 (little-endian, `src/autonomy/sensors.py`):
@@ -91,7 +91,8 @@ uint32 seq | float64 t | float32 odom x, y, θ | float32 gt x, y, θ
 | `{"type":"detections", ...}` | 프레임별 탐지 박스 |
 | `{"type":"alert_ack", "survivor_id", "snapshot"}` | 생존자 알림 처리 완료 |
 | `{"type":"cmd_vel", "lin": m/s, "ang": rad/s}` | 속도 명령 (반시계 +). 받으면 Unity 자체 탐색을 멈추고 이 속도로만 움직임. 0.5초 끊기면 정지 |
-| `{"type":"look", "x", "y", "sec"}` | 센서 헤드(카메라)를 지도 좌표 (x, y) = 월드 (x, z) 쪽으로 sec초 돌림. 생존자 확인 중 1초마다 보냄 (헤드는 평소 몸체와 따로 360° 회전·훑기) |
+| `{"type":"look", "x", "y", "sec"}` | 센서 헤드(카메라)를 지도 좌표 (x, y) = 월드 (x, z) 쪽으로 sec초 돌림. 생존자 확인 중 1초마다 보냄 (헤드는 평소 몸체와 따로 앞쪽 180°를 왕복. 뒤쪽은 못 보므로 ±90°에서 멈춤) |
+| `{"type":"collision", "sec", "x", "y"}` | 충돌 예측 경고: 충돌까지 초, 방위(도, 왼쪽 +), 거리 m. 화면 표시용 (`RearCamera.cs`) |
 | `{"type":"drive", "on": false}` | 제어 반납 → Unity 자체 탐색으로 복귀. Python 노드가 끝날 때만 보냄. 탐색이 끝나도(완료·막힘) 보내지 않고 정지 명령만 보냄 (Unity 자체 탐색은 정답 지도를 써서 결과가 섞이므로) |
 
 **에디터 원격 조작** (`Assets/Scripts/Editor/SarBridge.cs`): `SARBridge/cmd.txt`에 `refresh` / `play` / `stop`을 쓰면

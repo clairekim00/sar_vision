@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 
 import numpy as np
 
@@ -43,6 +44,8 @@ class DWAFollower(PathFollower):
         # eta_spread: 실제 회전 = 명령 × η (궤도 슬립). η ∈ {1−e, 1, 1+e}로 굴린 궤적 중 가장 나쁜 여유로 충돌 검사
         # rot_pen: 장애물 가까이(여유 < hug_clear×2)에서 큰 각속도 벌점 (제자리 회전이 슬립을 가장 크게 만듦)
         self.no_idle, self.eta_spread, self.rot_pen = no_idle, eta_spread, rot_pen
+        self.guard_ttc, self.guard_T, self.guard_gap = 3.0, 4.0, 0.15   # 충돌 예측: 이 초 안에 부딪히면 개입, 피할 명령은 T초 앞까지 비교, 이 간격(m) 안이면 충돌
+        self._guard_last = (0.0, 0.0, -1e9)          # 마지막으로 고른 피하는 명령 (v, w, 시각)
         self.v, self.w = 0.0, 0.0                    # 지난 명령 (= 지금 속도 추정)
         self.best_traj: np.ndarray | None = None     # 고른 궤적 (그림용, 월드 좌표)
         self.yielding = False
@@ -63,9 +66,9 @@ class DWAFollower(PathFollower):
         self._rot_dir, self._t_flip = -s, self._t
 
     # ── 궤적 ──
-    def _rollout(self, pose: np.ndarray, vs: np.ndarray, ws: np.ndarray) -> np.ndarray:
+    def _rollout(self, pose: np.ndarray, vs: np.ndarray, ws: np.ndarray, T: float | None = None) -> np.ndarray:
         """(n,) v, w → (n, k, 3) 궤적 (첫 단계 = dt 뒤)."""
-        k = int(round(self.horizon / self.dt))
+        k = int(round((T or self.horizon) / self.dt))
         t = self.dt * np.arange(1, k + 1)
         th = pose[2] + ws[:, None] * t[None]
         straight = np.abs(ws) < 1e-3
@@ -349,6 +352,47 @@ class DWAFollower(PathFollower):
         pts = self._obstacle_points(pose, scan, extra)
         c0 = float(self._box_clearance(pose[None, None], pts)[0, 0])
         return bool(self._box_clearance(self._integrate(pose, v, w, T)[None], pts).min() >= min(self.margin * 0.5, c0 - 0.02))
+
+    # ── 충돌 예측 (명령이 나가기 직전, Explorer._send) ──
+    def _contact(self, pose: np.ndarray, v: float, w: float, tracks: list[Track], T: float) -> tuple[float, float, Track | None]:
+        """명령 (v, w)를 T초 유지할 때 움직이는 물체(등속)와 차체 상자가 guard_gap 안으로 가까워지는 첫 시각 (없으면 inf), 최소 간격, 그 물체."""
+        traj = np.concatenate([pose[None], self._rollout(pose, np.array([v]), np.array([w]), T)[0]])
+        t = self.dt * np.arange(len(traj))
+        c, s = np.cos(traj[:, 2]), np.sin(traj[:, 2])
+        first, low, who = math.inf, math.inf, None
+        for tr in tracks:
+            d = tr.pos + tr.vel * t[:, None] - traj[:, :2]
+            gap = np.hypot(np.maximum(np.abs(d[:, 0] * c + d[:, 1] * s) - self.half_len, 0.0),
+                           np.maximum(np.abs(-d[:, 0] * s + d[:, 1] * c) - self.half_wid, 0.0)) - tr.radius
+            hit = (gap < self.guard_gap) & (gap < gap[0] - 1e-3)       # 지금보다 가까워질 때만 (이미 붙어 있어도 멀어지는 중이면 위험 아님)
+            low = min(low, float(gap.min()))
+            if hit.any() and t[hit.argmax()] < first:
+                first, who = float(t[hit.argmax()]), tr
+        return first, low, who
+
+    def guard(self, pose: np.ndarray, scan: Scan | None, extra: np.ndarray | None, tracks: list[Track],
+              cmd: Command) -> tuple[Command, float, Track] | None:
+        """이 명령대로면 guard_ttc초 안에 움직이는 물체와 부딪히나. 그렇면 (가장 안전한 명령, 충돌까지 초, 물체), 아니면 None.
+        후진·제자리 회전·정지(생존자 바라보기)에도 적용: step의 점수는 앞으로 가는 후보에만 물체를 봄."""
+        T = self.guard_T
+        ttc, low, who = self._contact(pose, cmd.lin, cmd.ang, tracks, T)
+        if ttc > self.guard_ttc:
+            return None
+        pts = self._obstacle_points(pose, scan, extra)
+        c0 = float(self._box_clearance(pose[None, None], pts)[0, 0])
+        best, best_s = cmd, min(ttc, T) + min(low, 1.0)
+        lv, lw, lt = self._guard_last
+        for v, w in ((0.0, 0.0), (self.v_max, 0.0), (self.v_max, 0.5), (self.v_max, -0.5), (0.7, 1.0), (0.7, -1.0),
+                     (-self.v_back, 0.0), (-self.v_back, 0.6), (-self.v_back, -0.6)):
+            if (v or w) and self._box_clearance(self._rollout(pose, np.array([v]), np.array([w])), pts).min() < min(self.margin, c0 - 0.02):
+                continue                                     # 피하다가 벽·잔해에 닿음
+            t2, low2, _ = self._contact(pose, v, w, tracks, T)
+            s = min(t2, T) + min(low2, 1.0) + (0.4 if (v, w) == (lv, lw) and self._t - lt < 0.5 else 0.0)   # 고른 쪽을 유지 (좌우 떨림 방지)
+            if s > best_s + 0.2:                              # 뚜렷이 나을 때만 바꿈 (떨림 방지)
+                best, best_s = replace(cmd, lin=v, ang=w), s
+        self.v, self.w = best.lin, best.ang
+        self._guard_last = (best.lin, best.ang, self._t)
+        return best, ttc, who
 
     def _path_dist(self, q: np.ndarray) -> np.ndarray:
         pts = self.path[max(self.idx - 1, 0):self.idx + 4]

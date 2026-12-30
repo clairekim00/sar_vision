@@ -80,6 +80,7 @@ class Settings:
     field_every: int = 10               # 스캔 정합 점수판(likelihood field)을 스캔 몇 번마다 다시 만들지 (1 = 매 스캔). 녹화 비교는 worklog 12-28
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
     triangulate: bool = False           # 바닥에 투영 못 하는 박스(하체가 가린 사람)를 여러 자리에서 본 방향의 교차로 찾아 확인 (survivor_check="verify"일 때, worklog 12-28)
+    collision_guard: bool = False       # 충돌 예측: 움직이는 물체와 3초 안에 부딪힐 명령(후진·회전·정지 포함)을 바꿈 (drive·dwa일 때, 2026-12-30~)
     rth: bool = False                   # 출발점 복귀: 생존자 모두 확정 / 시간 한도 / 탐색 끝이면 출발점으로 돌아와 정지 (drive일 때, 2026-12-07~)
     mission_time: float = 0.0           # 임무 시간 한도 (초, 0 = 없음). 남은 시간이 복귀 예상 시간보다 작아지면 복귀
     expected_survivors: int = 0         # 신고된 요구조자 수 (0 = 모름). 확정 수가 이만큼이면 복귀

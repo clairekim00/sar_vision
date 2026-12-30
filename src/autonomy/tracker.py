@@ -27,6 +27,7 @@ class Track:
     radius: float = 0.4
     t: float = 0.0                  # 마지막으로 본 시각
     hits: int = 1
+    origin: np.ndarray | None = None   # 후방 카메라로만 찾은 물체의 첫 위치 (라이다 트랙은 None)
 
     @property
     def speed(self) -> float:
@@ -38,17 +39,21 @@ class Track:
 
 class ObstacleTracker:
     def __init__(self, max_range: float = 15.0, free_logodds: float = -1.0, cluster_gap: float = 0.5,
-                 gate: float = 1.2, max_age: float = 1.0, min_hits: int = 5, min_speed: float = 0.4):
+                 gate: float = 1.2, max_age: float = 1.0, min_hits: int = 5, min_speed: float = 0.4,
+                 min_shift: float = 0.6):
         self.max_range, self.free_logodds = max_range, free_logodds
         self.cluster_gap, self.gate = cluster_gap, gate
         self.max_age, self.min_hits, self.min_speed = max_age, min_hits, min_speed
+        self.min_shift = min_shift
         self.tracks: list[Track] = []
         self._next = 1
         self.last_points = np.zeros((0, 2))      # 이번 스캔의 움직이는 물체 후보 점 (그림용)
 
     def moving(self) -> list[Track]:
         """확인된(여러 번 본) 트랙 중 움직이는 것."""
-        return [t for t in self.tracks if t.hits >= self.min_hits and t.speed >= self.min_speed]
+        # 후방 카메라 물체는 지도에 없는 낮은 잔해일 수 있음: 보이는 면이 바뀌어 생긴 속도를 거르려고 실제로 옮겨 간 것만
+        return [t for t in self.tracks if t.hits >= self.min_hits and t.speed >= self.min_speed
+                and (t.origin is None or np.hypot(*(t.pos - t.origin)) >= self.min_shift)]
 
     def confirmed(self) -> list[Track]:
         return [t for t in self.tracks if t.hits >= self.min_hits]
@@ -59,7 +64,9 @@ class ObstacleTracker:
         if not ok.any():
             return np.zeros((0, 2))
         a = pose[2] + scan.angles[ok]
-        pts = pose[:2] + np.stack([np.cos(a), np.sin(a)], -1) * r[ok, None]
+        return self._in_free(pose[:2] + np.stack([np.cos(a), np.sin(a)], -1) * r[ok, None], grid)
+
+    def _in_free(self, pts: np.ndarray, grid: OccupancyGrid) -> np.ndarray:
         c = grid.to_cell(pts)
         inb = grid.in_bounds(c)
         lo = grid.logodds
@@ -88,10 +95,15 @@ class ObstacleTracker:
                 start = i + 1
         return out
 
-    def update(self, scan: Scan, pose: np.ndarray, grid: OccupancyGrid, now: float) -> list[Track]:
+    def update(self, scan: Scan, pose: np.ndarray, grid: OccupancyGrid, now: float, rear: np.ndarray | None = None) -> list[Track]:
+        """rear: 후방 깊이 카메라 점 (월드). 라이다(높이 0.8 m)가 이미 잡은 물체 옆 것은 버리고 나머지만 더한다."""
         pts = self._dynamic_points(scan, pose, grid)
         self.last_points = pts
         dets = self._clusters(pts)
+        n_lidar = len(dets)
+        if rear is not None and len(rear):
+            dets += [(c, rad) for c, rad in self._clusters(self._in_free(rear, grid))
+                     if all(np.hypot(*(c - q)) > rad + qr + 0.3 for q, qr in dets[:n_lidar])]
         used = set()
         # 트랙마다 예측 위치에서 가장 가까운 덩어리 (빠른 것 먼저)
         for tr in sorted(self.tracks, key=lambda t: -t.speed):
@@ -108,6 +120,8 @@ class ObstacleTracker:
                 continue
             used.add(best)
             c, rad = dets[best]
+            if best < n_lidar:
+                tr.origin = None
             if dt > 0.03:
                 v_new = (c - tr.pos) / dt
                 sp = float(np.hypot(*v_new))
@@ -121,7 +135,7 @@ class ObstacleTracker:
             tr.hits += 1
         for j, (c, rad) in enumerate(dets):
             if j not in used:
-                self.tracks.append(Track(self._next, c, radius=rad, t=now))
+                self.tracks.append(Track(self._next, c, radius=rad, t=now, origin=None if j < n_lidar else c))
                 self._next += 1
         self.tracks = [t for t in self.tracks if now - t.t <= self.max_age]
         return self.tracks

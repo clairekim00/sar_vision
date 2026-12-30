@@ -866,12 +866,10 @@ public static class SarCityBuilder
         // 건물 중심 탐색: 건물·잔해 더미 둘레(벽에서 2.5 m) 8곳 + 건물 안 5곳. 빈 땅에는 탐색 지점을 두지 않는다
         var perimeter = new List<Vector3>();
         var interior = new List<Vector3>();
-        var centers = new List<Vector3>();
         foreach (var lot in _lots)
         {
             float hx = lot.collapsed ? lot.size * 0.55f : lot.size / 2f;
             float hz = lot.collapsed ? lot.size * 0.55f : lot.depth / 2f;
-            centers.Add(lot.center);
             foreach (var n in new[] { Vector3.right, Vector3.left, Vector3.forward, Vector3.back })
             {
                 bool alongX = Mathf.Abs(n.x) > 0.5f;
@@ -900,7 +898,6 @@ public static class SarCityBuilder
             }
         ctrl.perimeterViewpoints = perimeter.ToArray();
         ctrl.interiorViewpoints = interior.ToArray();
-        ctrl.structureCenters = centers.ToArray();
     }
 
     // 로봇 순찰 경로: 도로 교차점을 지그재그로 돈다

@@ -187,9 +187,10 @@ class Imu:
 class Agent:
     """두 지점 사이를 오가는 원 (사람 반경 0.35 m, 차량 1.1 m). 끝에서 pause초 쉰다."""
 
-    def __init__(self, a, b, speed: float, radius: float, pause: float = 2.0, phase: float = 0.0):
+    def __init__(self, a, b, speed: float, radius: float, pause: float = 2.0, phase: float = 0.0, height: float = 2.0):
         self.a, self.b = np.array(a, float), np.array(b, float)
         self.speed, self.radius, self.pause = speed, radius, pause
+        self.height = height            # 0.8 m(라이다 높이)보다 낮으면 라이다에 안 보임
         L = float(np.hypot(*(self.b - self.a)))
         self.period = 2 * (L / speed + pause)
         self.L = L
@@ -403,12 +404,16 @@ class Sim2D:
     # 깊이 카메라 (Unity DepthSensor.cs 기본값과 같음): 앞쪽 0.7 m, 바닥 위 0.45 m, 20° 숙임, 87°x58°, 최대 4 m, 48x24 화소
     DEPTH = dict(w=48, h=24, hfov=87.0, vfov=58.0, pitch=20.0, fwd=0.7, left=0.0, height=0.45, rmax=4.0)
 
-    def depth(self) -> DepthFrame:
+    REAR = dict(DEPTH, fwd=-0.7, pitch=12.0, rmax=8.0, yaw=180.0)       # 후방 고정 카메라 (Unity RearCamera.cs와 같은 값)
+
+    def depth(self, rear: bool = False) -> DepthFrame:
         """광선을 따라 걸어가며 바닥(z=0)·벽(전 높이)·낮은 잔해(높이 이하)에 처음 닿는 거리 (z-depth) — 깊이 이미지."""
-        c = self.DEPTH
+        c = self.REAR if rear else self.DEPTH
+        yaw = math.radians(c.get("yaw", 0.0))
         rays = camera_rays(c["w"], c["h"], c["hfov"], c["vfov"], c["pitch"])        # (h, w, 3), 광축 성분 1
         ct, st = math.cos(self.pose[2]), math.sin(self.pose[2])
         cam = self.pose[:2] + np.array([ct * c["fwd"] - st * c["left"], st * c["fwd"] + ct * c["left"]])
+        ct, st = math.cos(self.pose[2] + yaw), math.sin(self.pose[2] + yaw)
         dxy = np.stack([ct * rays[..., 0] - st * rays[..., 1], st * rays[..., 0] + ct * rays[..., 1]], -1)   # (h, w, 2)
         step = 0.03
         ds = np.arange(0.1, c["rmax"], step)
@@ -417,11 +422,14 @@ class Sim2D:
         hit = (pz <= 0.0) | (self.occupied(pxy) & (pz <= 2.0))
         if self.low is not None:
             hit |= self.low_height(pxy) >= pz
+        if rear:                                                                    # 움직이는 물체 (앞 카메라는 기존 비교를 위해 안 넣음)
+            for ag in self.agents:
+                hit |= (((pxy - ag.pos) ** 2).sum(-1) <= ag.radius ** 2) & (pz <= ag.height)
         first = hit.argmax(-1)
         d = np.where(hit.any(-1), ds[first] - step / 2, 0.0)
         noisy = d + self.rng.normal(0.0, 0.002 + 0.0015 * d ** 2)                   # 거리가 멀수록 노이즈 (구조광·ToF 깊이 카메라 수준)
         d = np.where((d > 0) & (self.rng.random(d.shape) > 0.01), np.clip(noisy, 0.1, c["rmax"]), 0.0).astype(np.float32)
-        return DepthFrame(self.seq, self.t, c["hfov"], c["vfov"], c["pitch"], c["fwd"], c["left"], c["height"], c["rmax"], d)
+        return DepthFrame(self.seq, self.t, c["hfov"], c["vfov"], c["pitch"], c["fwd"], c["left"], c["height"], c["rmax"], d, c.get("yaw", 0.0))
 
     def detect_people(self) -> list[tuple[float, float, float, float]]:
         """카메라 한 프레임의 사람 탐지: 로봇 기준 (앞 m, 왼쪽 m, 신뢰도, 거리). 정면 CAM_HFOV 안, 벽·기둥에 안 가리고, 거리별 확률.
@@ -467,6 +475,8 @@ class Sim2D:
         if self.agents:                              # 움직이는 물체(원)와 빔의 교차
             d = np.stack([np.cos(a), np.sin(a)], -1)
             for ag in self.agents:
+                if ag.height < 0.8:
+                    continue
                 m = ag.pos - self.pose[:2]
                 tc = d @ m
                 h2 = ag.radius ** 2 - (float(m @ m) - tc ** 2)
@@ -483,7 +493,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         quiet: bool = False, loop: bool = True, low: int = 0, depth: bool = False, sim_seed: int | None = None,
         people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
         slip_scale: float = 1.0, imu_scale: float = 1.0, rth: bool = False, mission_time: float | None = None,
-        expected: int | None = None, park: tuple[float, float] | None = None, corridor: float | None = None, deep_retry: bool = False) -> dict:
+        expected: int | None = None, park: tuple[float, float] | None = None, corridor: float | None = None, deep_retry: bool = False,
+        guard: bool = False, rear: bool = False, low_agents: bool = False) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
@@ -493,6 +504,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     rth면 seconds는 시뮬 상한 (복귀가 늦어지는 경우를 보려고 mission_time보다 넉넉히).
     corridor: 통로 폭(m)을 주면 방 세계 대신 좁은 통로 세계 (make_corridor_world). 움직이는 물체·사람·낮은 잔해 없음,
     결과에 t_goal (끝 방에 처음 들어간 시각, 정답 위치로 채점).
+    guard: 충돌 예측 (dwa.guard), rear: 후방 고정 깊이 카메라, low_agents: 움직이는 물체 절반을 라이다보다 낮게.
     deep_retry: 와서 봤는데도 남은 경계를 경계 쪽 칸으로 한 번 더 (planner.py, 기본 끔)."""
     if corridor is not None:
         if people or low:
@@ -519,6 +531,10 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     ex = Explorer(lambda m: sent.append(m) or True, local=local,
                   follower=DWAFollower(**dwa_kw) if (dwa_kw and local == "dwa") else None)
     ex.check_enabled = check
+    ex.guard_enabled = guard
+    if low_agents:                                   # 물체 절반을 라이다에 안 보이는 높이로
+        for ag in sim.agents[::2]:
+            ag.height = 0.6
     ex.planner.deep_retry = deep_retry
     ex.verify, ex.survivors = verify, sess.locator.map
     if rth:
@@ -548,6 +564,8 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
             perr["gyro"].append((0.0, pose_error(np.array([0.0, 0.0, gyro_yaw]), np.array([0.0, 0.0, s.gt[2]]))[1]))
         if depth:
             sess.on_depth(sim.depth())
+        if rear:
+            sess.on_depth(sim.depth(rear=True))
         if people:
             for _ in range(2):                   # 카메라 약 20 fps (Unity 18 fps), 라이다 10 Hz
                 fid += 1
@@ -557,7 +575,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
             sus, conf = sess.locator.map.suspects()
         if park is not None and ex.park_xy is None and ex.home is not None:
             ex.park_xy = ex.home + np.asarray(park, float)          # 출발점 기준 주차 위치 (임무 정보)
-        c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth else None,
+        c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth or rear else None, rear=sess.take_rear(),
                     suspects=sus if check else None, confirmed=conf if (check or rth) else None)
         if rth and rth_d0 is None and ex.mode != "explore":
             rth_d0 = sess.distance

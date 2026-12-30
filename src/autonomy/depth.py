@@ -47,10 +47,23 @@ def depth_points(f: DepthFrame) -> tuple[np.ndarray, np.ndarray]:
     h, w = f.depth.shape
     rays = camera_rays(w, h, f.hfov, f.vfov, f.pitch)
     pts = rays * f.depth[..., None]
+    if f.yaw:
+        c, s = math.cos(math.radians(f.yaw)), math.sin(math.radians(f.yaw))
+        pts = np.stack([c * pts[..., 0] - s * pts[..., 1], s * pts[..., 0] + c * pts[..., 1], pts[..., 2]], -1)
     pts[..., 0] += f.fwd
     pts[..., 1] += f.left
     pts[..., 2] += f.height
     return pts, f.depth > 0.05
+
+
+def contour(f: DepthFrame, pose: np.ndarray, z_min: float = 0.2, z_max: float = 1.8) -> np.ndarray:
+    """화소 열마다 바닥 위 z_min~z_max에서 가장 가까운 점 → 월드 (n, 2), 열 순서 (이웃끼리 묶을 수 있게)."""
+    pts, valid = depth_points(f)
+    r = np.where(valid & (pts[..., 2] >= z_min) & (pts[..., 2] <= z_max), np.hypot(pts[..., 0], pts[..., 1]), np.inf)
+    u = np.nonzero(np.isfinite(r.min(0)))[0]
+    p = pts[r.argmin(0)[u], u]
+    c, s = math.cos(pose[2]), math.sin(pose[2])
+    return np.stack([pose[0] + c * p[:, 0] - s * p[:, 1], pose[1] + s * p[:, 0] + c * p[:, 1]], -1)
 
 
 @dataclass
