@@ -151,7 +151,9 @@ class AutonomyNode:
             elif ev.get("type") == "gt_low":
                 self.session.on_gt_low(GtLow.from_event(ev))
             elif ev.get("type") == "depth":
-                self.session.on_depth(DepthFrame.from_event(ev))     # 같은 seq 스캔 바로 뒤에 옴
+                f = DepthFrame.from_event(ev)
+                if self.collision_guard or not f.rear:               # 후방 카메라 점은 충돌 예측을 켰을 때만 씀 (sim2d에서 발견이 줄어듦, worklog 12-30)
+                    self.session.on_depth(f)                         # 같은 seq 스캔 바로 뒤에 옴
         elif kind == KIND_SCAN:
             scan = Scan.parse(body)
             self.session.on_scan(scan)              # 지도는 모든 스캔으로
