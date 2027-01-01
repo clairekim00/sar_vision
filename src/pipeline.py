@@ -91,7 +91,7 @@ class Pipeline:
         if self.is_unity and self.settings.autonomy:
             from .autonomy.node import AutonomyNode
             self.autonomy = AutonomyNode(self.source, cell=self.settings.map_cell, ekf=self.settings.ekf, dyn_cell=self.settings.dyn_cell, move_win=self.settings.move_win, field_every=self.settings.field_every, gyro_tail=self.settings.gyro_tail,
-                                         start_still=self.settings.start_still, triangulate=self.settings.triangulate, collision_guard=self.settings.collision_guard,
+                                         start_still=self.settings.start_still, triangulate=self.settings.triangulate, collision_guard=self.settings.collision_guard, late_check=self.settings.late_check,
                                          record=self.settings.record_sensors,
                                          drive=self.settings.drive, local=self.settings.local_planner,
                                          survivor_check=self.settings.survivor_check, rth=self.settings.rth,

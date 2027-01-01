@@ -494,7 +494,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
         people: bool = False, check: bool = False, verify: bool = False, slip: int | None = None, ekf: bool = False, dwa_kw: dict | None = None,
         slip_scale: float = 1.0, imu_scale: float = 1.0, rth: bool = False, mission_time: float | None = None,
         expected: int | None = None, park: tuple[float, float] | None = None, corridor: float | None = None, deep_retry: bool = False,
-        guard: bool = False, rear: bool = False, low_agents: bool = False) -> dict:
+        guard: bool = False, rear: bool = False, low_agents: bool = False, late: bool = False) -> dict:
     """low: 라이다에 안 보이는 낮은 잔해 개수 (0 = 없음), depth: 깊이 카메라로 낮은 장애물을 감지해 계획·회피에 쓰기.
     sim_seed: 센서·주행 기록 노이즈 난수 (기본 seed + 1). 세계(배치)는 그대로 두고 노이즈만 바꿔 결과가 우연인지 볼 때 씀.
     slip: None = 슬립 모델 끔, 정수 = 궤도 슬립 모델 + IMU + 미끄러운 구역 개수 (0이면 구역 없이 보통 바닥 슬립만).
@@ -505,6 +505,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
     corridor: 통로 폭(m)을 주면 방 세계 대신 좁은 통로 세계 (make_corridor_world). 움직이는 물체·사람·낮은 잔해 없음,
     결과에 t_goal (끝 방에 처음 들어간 시각, 정답 위치로 채점).
     guard: 충돌 예측 (dwa.guard), rear: 후방 고정 깊이 카메라, low_agents: 움직이는 물체 절반을 라이다보다 낮게.
+    late: 나중에 들르기 (explore.late_check, rth·mission_time·check와 같이).
     deep_retry: 와서 봤는데도 남은 경계를 경계 쪽 칸으로 한 번 더 (planner.py, 기본 끔)."""
     if corridor is not None:
         if people or low:
@@ -532,6 +533,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                   follower=DWAFollower(**dwa_kw) if (dwa_kw and local == "dwa") else None)
     ex.check_enabled = check
     ex.guard_enabled = guard
+    ex.late_check = late
     if low_agents:                                   # 물체 절반을 라이다에 안 보이는 높이로
         for ag in sim.agents[::2]:
             ag.height = 0.6
@@ -572,7 +574,7 @@ def run(seconds: float = 300.0, seed: int = 0, out=None, local: str = "dwa", age
                 for fx, ly, cf, rg in sim.detect_people():
                     m = compose(sess.pose["slam"], np.array([fx, ly, 0.0]))         # 실제처럼 스캔 정합 위치로 지도 좌표
                     sess.locator.map.add(float(m[0]), float(m[1]), cf, rg, sim.t, fid)
-            sus, conf = sess.locator.map.suspects()
+            sus, conf = sess.locator.map.suspects(**ex.suspect_kw(sim.t))
         if park is not None and ex.park_xy is None and ex.home is not None:
             ex.park_xy = ex.home + np.asarray(park, float)          # 출발점 기준 주차 위치 (임무 정보)
         c = ex.step(sess.maps["slam"], sess.pose["slam"], s, sim.t, low_pts=sess.low_points() if depth or rear else None, rear=sess.take_rear(),

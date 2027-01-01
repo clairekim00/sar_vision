@@ -99,6 +99,12 @@ class Explorer:
         self.check_max_dist = 25.0               # 이보다 먼 의심 위치는 아직 안 감 (직선 거리 m)
         self.check_max_dist_tri = 12.0           # 방향 교차로 찾은 자리는 이 안에서만: 16~18 m에서 되돌아간 Unity 4회 모두 가던 쪽 사람을 놓침, 7~9 m 3회는 괜찮음 (12-30)
         self.check_timeout = 45.0                # 확인 하나에 쓰는 최대 시간 (초)
+        # 나중에 들르기 (rth·mission_time일 때, 2027-01-01): 임무 시간의 late_frac이 지나거나 경계 탐색이 끝나면, 약하게 본 자리(late_kw)도 의심 위치로 받아
+        # 멀어도 들름. Unity 90회에서 07을 놓친 24회 중 23회는 의심 위치로 한 번도 안 올라갔고, 탐색률 95% 뒤 복귀 전까지 시간이 남음
+        self.late_check = False
+        self.late_frac = 0.6
+        self.late_kw = {"min_obs": 4, "min_conf": 0.5}     # Unity SurvivorTracker가 구조대에 알리는 기준과 같음
+        self.late_max_dist, self.late_timeout = 60.0, 90.0
         self.look_time = 5.0                     # 보이는 자리에 도착해 바라보는 시간 (초): 18 fps면 관측 40번에 약 2~3초
         self.check_r = (4.0, 7.0)                # 볼 자리 거리 범위 (m): 가는 길에 이 범위에서 보이면 바로 바라봄, 아니면 볼 자리(경로 끝)에 도착해서
         self.verify = False                      # 바라보는 동안 잡힌 비율로 판정: 낮으면 그 자리 확정 기준을 두 배로 (survivors.reject)
@@ -191,10 +197,25 @@ class Explorer:
         self.follower.set_path(plan.path)
 
     # ── 생존자 확인 ──
+    def is_late(self, now: float) -> bool:
+        return (self.late_check and self.mission_time is not None and self._t_start is not None
+                and (self.rth_reason == "explored" or now - self._t_start >= self.late_frac * self.mission_time))
+
+    def suspect_kw(self, now: float) -> dict:
+        """SurvivorMap.suspects에 줄 기준: 나중에 들르기 때만 약한 자리까지."""
+        return self.late_kw if self.is_late(now) else {}
+
+    def _time_for_check(self, grid, pose, now: float) -> bool:
+        """탐색이 끝나 복귀하는 중의 나중에 들르기: 확인 하나를 다 쓰고도 시간 한도 안에 돌아올 수 있을 때만 (탐색 중엔 _rth_trigger가 끊음)."""
+        if self.mode != "return" or not self.is_late(now):
+            return True
+        self._update_eta(grid, pose, now)
+        return now - self._t_start + self.home_eta + self.late_timeout < self.mission_time
+
     def _start_check(self, pose: np.ndarray, now: float, suspects: np.ndarray | None) -> None:
         if not self.check_enabled or suspects is None or not len(suspects):
             return
-        best, bd = None, self.check_max_dist
+        best, bd = None, self.late_max_dist if self.is_late(now) else self.check_max_dist
         for s in suspects:
             if any(np.hypot(*(s - c)) < 3.0 for c in self._checked):
                 continue
@@ -238,8 +259,9 @@ class Explorer:
         if gone:
             self._end_check(now, False, "의심 군집이 사라짐 (다른 군집에 합쳐짐)")
             return self._send(Command(0.0, 0.0))
-        if now - c["t0"] > self.check_timeout:
-            self._end_check(now, False, f"{self.check_timeout:.0f}초 넘음")
+        timeout = self.late_timeout if self.is_late(c["t0"]) else self.check_timeout
+        if now - c["t0"] > timeout:
+            self._end_check(now, False, f"{timeout:.0f}초 넘음")
             return self._send(Command(0.0, 0.0))
         d = float(np.hypot(*(xy - pose[:2])))
         if c["phase"] == "go":
@@ -672,7 +694,7 @@ class Explorer:
             esc = getattr(self.follower, "escape_cmd", None)       # DWA: 뒤·앞 여유를 라이다로 확인
             return self._send(esc(pose, scan, bumps) if esc else Command(-0.3, 0.0))
 
-        if self.check is None and (self.mode == "explore" or (self.mode == "return" and self.rth_reason == "explored")):
+        if self.check is None and (self.mode == "explore" or (self.mode == "return" and self.rth_reason == "explored")) and self._time_for_check(grid, pose, now):
             self._start_check(pose, now, suspects)     # 복귀 중엔 탐색이 끝나서 돌아오는 경우만 남은 의심 위치 확인
         if self.check is not None:
             return self._check_step(grid, pose, scan, now, tracks, bumps, suspects, confirmed)

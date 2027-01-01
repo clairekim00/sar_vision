@@ -28,8 +28,9 @@ class AutonomyNode:
     def __init__(self, source, cell: float = 0.5, record: bool = True, drive: bool = False, local: str = "dwa", survivor_check: str = "off",
                  png_every: float = 5.0, report_every: float = 30.0, ekf: bool = False, rth: bool = False,
                  mission_time: float | None = None, expected_survivors: int | None = None, park_xy: str = "", dyn_cell: float = 0.0, move_win: float = 0.0, field_every: int = 10, gyro_tail: bool = False,
-                 start_still: bool = False, triangulate: bool = False, collision_guard: bool = False):
+                 start_still: bool = False, triangulate: bool = False, collision_guard: bool = False, late_check: bool = False):
         self.drive = drive
+        self.late_check = late_check
         self.collision_guard = collision_guard
         self.rth, self.mission_time, self.expected_survivors = rth, mission_time, expected_survivors
         self.park_xy = [float(v) for v in park_xy.split(",")] if park_xy.strip() else None
@@ -103,6 +104,7 @@ class AutonomyNode:
             self.explorer.check_enabled = self.survivor_check in ("check", "verify")
             self.explorer.verify = self.survivor_check == "verify"
             self.explorer.guard_enabled = self.collision_guard
+            self.explorer.late_check = self.late_check
             self.explorer.rth, self.explorer.mission_time = self.rth, self.mission_time
             self.explorer.expected_survivors = self.expected_survivors
             if self.rth and self.park_xy is not None:
@@ -200,7 +202,7 @@ class AutonomyNode:
                 self.source.send_json({"type": "cmd_vel", "lin": 0.0, "ang": 0.0})       # start_still: Unity 자체 탐색을 멈춰 세워야 지도를 시작할 수 있음
             elif latest is not None and self.explorer is not None and "slam" in self.session.maps:
                 try:
-                    sus, conf = self.session.locator.map.suspects()       # 탐지로 만든 생존자 의심·확정 위치 (정답 아님)
+                    sus, conf = self.session.locator.map.suspects(**self.explorer.suspect_kw(latest.t))       # 탐지로 만든 생존자 의심·확정 위치 (정답 아님)
                     self.explorer.step(self.session.maps["slam"], self.session.pose["slam"], latest, latest.t,
                                        low_pts=self.session.low_points(), suspects=sus, confirmed=conf, rear=self.session.take_rear())
                     self.session.overlay = self.explorer
