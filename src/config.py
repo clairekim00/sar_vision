@@ -81,7 +81,7 @@ class Settings:
     survivor_check: str = "off"         # 생존자 의심 탐지 확인: "off" / "check" (다가가 바라봄) / "verify" (+ 바라보는 동안 잡힌 비율로 판정)
     triangulate: bool = False           # 바닥에 투영 못 하는 박스(하체가 가린 사람)를 여러 자리에서 본 방향의 교차로 찾아 확인 (survivor_check="verify"일 때, worklog 12-28)
     collision_guard: bool = False       # 충돌 예측: 움직이는 물체와 3초 안에 부딪힐 명령(후진·회전·정지 포함)을 바꿈 (drive·dwa일 때, 2026-12-30~)
-    late_check: bool = False            # 나중에 들르기: 임무 시간 60%가 지나거나 탐색이 끝나면 약하게 본 자리도 확인하러 감 (rth·mission_time·survivor_check일 때, 2027-01-01~)
+    late_check: bool = False            # 나중에 들르기: 임무 시간 60%가 지나거나 탐색이 끝나면 약하게 본 자리도 확인하러 감 (rth·mission_time·survivor_check일 때, 2027-01-01~). Unity 9회에서 기준 미달이라 꺼 둠 (worklog 2027-01-01)
     rth: bool = False                   # 출발점 복귀: 생존자 모두 확정 / 시간 한도 / 탐색 끝이면 출발점으로 돌아와 정지 (drive일 때, 2026-12-07~)
     mission_time: float = 0.0           # 임무 시간 한도 (초, 0 = 없음). 남은 시간이 복귀 예상 시간보다 작아지면 복귀
     expected_survivors: int = 0         # 신고된 요구조자 수 (0 = 모름). 확정 수가 이만큼이면 복귀
